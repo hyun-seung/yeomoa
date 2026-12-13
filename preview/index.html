@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#087F80">
+  <meta name="description" content="여모아 — 함께 쓰는 여행노트. 여행 준비부터 지도, 일정, 추억까지 한곳에 모아요.">
+  <title>여모아 · 브랜드 미리보기</title>
+  <link rel="icon" type="image/png" href="../assets/brand/yeomoa-icon.png">
+  <style>
+    :root {color-scheme: light; --teal:#087F80; --ink:#124B4D; --cream:#FFF8EC; --mint:#DDF1E8; --line:#DAE5DF;}
+    * {box-sizing:border-box;}
+    body {margin:0; background:var(--cream); color:#223C3C; font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif; line-height:1.7;}
+    .wrap {max-width:1120px; margin:auto; padding:32px 24px 64px;}
+    header {display:flex; justify-content:space-between; align-items:center; gap:16px; padding-bottom:28px;}
+    .wordmark {display:flex; align-items:center; gap:12px; font-weight:800; font-size:24px; color:var(--ink);}
+    .wordmark img {width:44px; height:44px; border-radius:12px;}
+    .status {font-size:13px; padding:6px 12px; background:var(--mint); border-radius:100px;}
+    .cover {display:block; width:100%; border-radius:24px; border:1px solid var(--line);}
+    .intro {max-width:760px; padding:44px 0 24px;}
+    .eyebrow {font-size:12px; font-weight:700; letter-spacing:.17em; color:var(--teal);}
+    h1 {font-size:clamp(28px,4vw,42px); line-height:1.35; letter-spacing:-.04em; margin:12px 0; color:var(--ink);}
+    h2 {font-size:22px; line-height:1.4; color:var(--ink); margin:0 0 12px;}
+    p {margin:10px 0;}
+    .grid {display:grid; grid-template-columns:repeat(3,1fr); gap:16px;}
+    .card {background:#fff; border:1px solid var(--line); padding:24px; border-radius:20px;}
+    .card .index {display:inline-block; font-size:12px; letter-spacing:.1em; color:var(--teal); font-weight:800; margin-bottom:20px;}
+    .brand {display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-top:32px;}
+    .brand figure {margin:0; background:#fff; border:1px solid var(--line); border-radius:20px; padding:24px;}
+    .asset {height:270px; display:flex; justify-content:center; align-items:center; margin:0 0 24px;}
+    .asset img {max-width:100%; max-height:100%; object-fit:contain;}
+    .asset .icon {width:220px; border-radius:48px;}
+    figcaption p {font-size:14px;}
+    .sizes {display:flex; align-items:center; gap:12px; margin-top:18px;}
+    .sizes img {border-radius:22%;}
+    footer {margin-top:40px; padding-top:24px; border-top:1px solid var(--line); font-size:14px;}
+    a {color:#086B6C; text-underline-offset:4px;}
+    a:focus-visible {outline:3px solid var(--teal); outline-offset:5px; border-radius:3px;}
+    @media(max-width:700px) {.wrap{padding:20px 16px 40px}.grid,.brand{grid-template-columns:1fr}.cover{border-radius:16px}.intro{padding-top:28px}.asset{height:240px}.status{font-size:11px}.card{padding:22px}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="wordmark"><img src="../assets/brand/yeomoa-icon.png" alt="">여모아</div>
+      <span class="status">브랜드 미리보기 · v0.1</span>
+    </header>
+    <main>
+      <img class="cover" src="../assets/brand/yeomoa-cover.png" alt="여모아, 함께 쓰는 여행노트. 노트를 든 여행 캐릭터 모아.">
+      <div class="intro">
+        <span class="eyebrow">PLAN TOGETHER. KEEP THE JOURNEY.</span>
+        <h1>함께 준비하고,<br>우리의 여행을 모아요.</h1>
+        <p>흩어진 예약과 가고 싶은 곳, 함께 정한 일정, 다녀온 뒤의 추억까지.<br>여모아는 여행 하나를 함께 쓰는 노트로 만들고 있어요.</p>
+      </div>
+      <div class="grid">
+        <section class="card"><span class="index">01 · BEFORE</span><h2>준비를 함께</h2><p>항공권, 숙소, 환전.<br>정해진 것과 남은 일을 한눈에.</p></section>
+        <section class="card"><span class="index">02 · DURING</span><h2>필요한 순간에</h2><p>오늘의 일정과 예약 자료.<br>미리 저장한 정보는 통신이 없어도.</p></section>
+        <section class="card"><span class="index">03 · AFTER</span><h2>추억을 오래</h2><p>다녀온 곳과 좋았던 순간.<br>사진과 한 줄 기록으로 다시 찾기.</p></section>
+      </div>
+      <div class="brand">
+        <figure>
+          <div class="asset"><img class="icon" src="../assets/brand/yeomoa-icon.png" alt="청록 바탕에 아이보리 지도 핀과 펼친 노트 심볼"></div>
+          <figcaption><h2>작게 보여도 또렷하게</h2><p>지도와 기록을 하나로 모은 두 색상 아이콘.</p><div class="sizes" aria-label="32, 48, 64픽셀 크기 비교"><img src="../assets/brand/yeomoa-icon.png" width="32" height="32" alt="32픽셀 아이콘"><img src="../assets/brand/yeomoa-icon.png" width="48" height="48" alt="48픽셀 아이콘"><img src="../assets/brand/yeomoa-icon.png" width="64" height="64" alt="64픽셀 아이콘"></div></figcaption>
+        </figure>
+        <figure>
+          <div class="asset"><img src="../assets/brand/moa-mascot.png" alt="살구색 배낭을 메고 여행노트를 든 민트색 캐릭터 모아"></div>
+          <figcaption><h2>여행 동료, 모아</h2><p>새 여행의 시작과 기록하는 순간에 함께할 작은 동료.</p></figcaption>
+        </figure>
+      </div>
+    </main>
+    <footer>
+      <p>기획과 브랜드를 확인하는 페이지예요. 소개된 여행 기능은 아직 개발 전입니다.</p>
+      <a href="https://github.com/hyun-seung/yeomoa">GitHub 프로젝트 보기</a>
+    </footer>
+  </div>
+</body>
+</html>
