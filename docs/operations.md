@@ -2,6 +2,12 @@
 
 2026-12-14. 독립 검토를 통과한 이미지로 Mac mini의 별도 PostgreSQL과 원본 볼륨에 전환했다. 현재 원본 데이터는 이 환경에만 기록한다. 기존 Node 서버는 종료했고 SQLite 원본과 일관된 백업 사본을 보존했다.
 
+## 하루 동선 배포 · 2026-12-15
+
+커밋 `a9e44ab`에서 만든 ARM64 이미지의 화면 파일·아이콘과 V1–V4 마이그레이션을 소스와 대조했다. 앱을 멈추고 기존 PostgreSQL 덤프와 첨부 원본을 함께 백업했다. 덤프 목록과 파일 해시를 확인하고 앱 이미지 교체 후 다시 검사했다. 설정과 백업은 운영 폴더의 `release-day-*/before`와 `release-day-*/pre-day`에 보관한다. 기존 DB와 볼륨, V4 스키마를 유지했다.
+
+주요 테이블 건수가 줄지 않았고 두 접속 주소의 JS·CSS, 세션 기능과 비로그인 지도 설정 차단을 확인했다. 재시작 정책과 정기 백업 설정을 점검했다. 실제 데이터 복원, 운영 계정 변경, Google 검색은 수행하지 않았다.
+
 ## 실제 앱 접속과 복구
 
 이 Mac에서 [Yeomoa](http://127.0.0.1:4174/)를 연다. 로그인 시 사용자 LaunchAgent `dev.yeomoa.tunnel`이 Tailscale 위에서 SSH로 Mac mini의 루프백 4181에 연결한다. 연결이 끊기면 재시도한다. `launchctl print gui/$(id -u)/dev.yeomoa.tunnel`로 확인한다. 이 에이전트가 없을 때만 `sh .local/yeomoa-connect.sh`로 수동 연결한다. PostgreSQL 호스트 포트는 열지 않는다.
@@ -31,7 +37,7 @@ Mac mini에서 `launchctl print gui/$(id -u)/dev.yeomoa.maintenance`의 종료 �
 Docker/Compose와 백업용 Python 3을 사용한다. 호스트 JDK를 바꾸지 않는다. 저장소 전체를 build context로 보내지 않고 실제 소스·UI·아이콘만 선택한다.
 
 ```sh
-tar --format=ustar -cf - Dockerfile backend/pom.xml backend/src/main/java/dev/yeomoa/*.java backend/src/main/resources/application.properties backend/src/main/resources/db/migration/V1__initial.sql backend/src/main/resources/db/migration/V2__places.sql backend/src/main/resources/db/migration/V3__itinerary.sql public/index.html public/app.css public/app.js assets/brand/yeomoa-icon.png | docker build --platform linux/arm64 -t yeomoa-spring-candidate:local -
+git archive --format=tar HEAD Dockerfile backend/pom.xml backend/src/main public assets/brand/yeomoa-icon.png | docker build --platform linux/arm64 -t yeomoa-spring-candidate:local -
 ```
 
 `umask 077`에서 `.local/spring-candidate/`를 만들고 새 무작위 DB 비밀을 `db-password`에 저장한다. 비밀과 다음 `compose.env`는 0600이며 Git 제외다. 파일 참조만 설정하고 비밀값을 명령 인자·로그에 넣지 않는다.
