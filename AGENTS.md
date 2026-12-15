@@ -13,7 +13,7 @@
 - 현재 서비스는 Mac mini의 `backend/` Java 25 / Spring Boot 4.2.0 / JDBC·Flyway / PostgreSQL 18.7이다. `public/`을 패키징하고 원본을 비공개 디스크에 저장한다. 이 Mac의 4174는 SSH로 연결한다. 운영·백업은 `docs/operations.md`와 ADR 0006을 따른다. 이전 SQLite와 현재 데이터의 쓰기를 혼용하지 않는다.
 - Mac mini의 Spring 서비스는 공동 장소 수동 저장·검색/종류 필터·수정/삭제를 지원한다. `docs/api/places.md`와 forward-only V2를 따른다. 실제 방문은 별도 후속이다. 이전 Node 서버에는 장소 API가 없다.
 - Mac mini의 Spring 서비스는 `docs/api/itinerary.md`의 일별 일정과 forward-only V3를 포함한다. 여행별 버전으로 순서·날짜 이동을 검사하며 예약 시각은 원본에서 조회한다. 이전 Node/이전 Spring은 `features.itinerary` 없이 비활성화한다.
-- 운영 서비스의 구현 범위는 계정·세션, 여행 생성·목록·조회·수정, 준비 CRUD·네 상태, 선택 기한·담당, 공동/작성자 전용 범위, 1회용 초대·참여·역할과 예약 목록·생성·상세·수정 및 상세 안의 이미지/PDF 업로드·미리보기·다운로드·삭제다. 지도는 비공개 V4에 배포했다. 오프라인·앱 외부 공개는 후속이다. 자세한 계약은 `docs/api/first-slice.md`, `docs/api/reservations.md`를 따른다.
+- 운영 서비스의 구현 범위는 계정·세션, 여행 생성·목록·조회·수정, 준비 CRUD·네 상태, 선택 기한·담당, 공동/작성자 전용 범위, 1회용 초대·참여·역할과 예약 목록·생성·상세·수정 및 상세 안의 이미지/PDF 업로드·미리보기·다운로드·삭제다. 비공개 V5는 지도·하루 동선과 관리자용 대기 초대 조회·개별 취소를 포함한다. 오프라인·앱 외부 공개는 후속이다. 자세한 계약은 `docs/api/first-slice.md`, `docs/api/reservations.md`를 따른다.
 - 파일당 20MB(20,000,000바이트), 예약당 활성 10개, 서버당 업로드 수신 2개를 유지한다. 현재 파일 원본은 비공개 디스크에 있다. 지원 형식은 JPEG·PNG·WebP·PDF이며 HEIC 변환·악성코드 검사·모든 브라우저 미리보기 성공을 주장하지 않는다.
 - 이전 Node 서버는 SQLite BLOB을 사용했다. Spring은 private staging/원자적 승격/PG metadata·receipt/garbage 원장과 fenced 시작 감사를 사용하며 DB와 파일의 원자적 commit을 주장하지 않는다. GET/range/ready 재생은 잠금 아래 연 동일 descriptor 전체를 hash하고 DB 연결을 반환한 뒤 전송한다. HEAD는 payload/hash 없는 속성 관측이며, 알려진 저장소 오류는 복구와 재시작 감사 전까지 degraded다.
 - 노트·메모는 현재 범위에서 제외한다. 준비 담당은 선택 보조 기능이며 필수 입력으로 두지 않는다. 방문 기록은 후속 검토로 둔다.

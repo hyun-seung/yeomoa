@@ -1,8 +1,8 @@
 # 첫 기능의 실제 데이터·API 계약
 
-## Spring V5 대기 초대 관리 · 로컬 개발
+## Spring V5 대기 초대 관리
 
-2026-12-15. 아래 확장은 `backend/` Spring/PostgreSQL V5에만 적용한다. 현재 비공개 배포는 V4/하루 동선 `a9e44ab`이며 이 확장의 배포·독립 검토는 아직 하지 않았다. 이후 절의 최초 Node/SQLite 계약과 검증 이력은 그대로 보존한다.
+2026-12-16 독립 재검토를 통과한 Spring/PostgreSQL V5 대기 초대 관리를 비공개 서버에 배포했다. 이후 절의 최초 Node/SQLite 계약과 검증 이력은 그대로 보존한다.
 
 `GET /api/session` 및 로그인·가입 응답의 `features.invitationManagement === true`일 때만 동행자 창에 초대 목록·취소를 표시한다. 플래그가 없는 Node/이전 Spring에서는 기존 생성·명시 수락을 유지하며 새 목록 API를 호출하지 않는다. 초대 번호는 무작위 UUID인 `id` 전체다. 권한·만료 시각이 같은 초대도 번호로 구별하며 토큰이나 토큰 해시에서 파생하지 않는다.
 
