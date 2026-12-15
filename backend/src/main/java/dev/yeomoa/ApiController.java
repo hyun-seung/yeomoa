@@ -75,6 +75,7 @@ public class ApiController implements org.springframework.boot.webmvc.error.Erro
                 trips.member(trip,actor,"read",true);
                 if(collection==null)return Map.of("trip",trips.get(trip,actor));
                 if(collection.equals("members") && id==null)return Map.of("members",trips.members(trip,actor));
+                if(collection.equals("invitations") && id==null)return Map.of("invitations",trips.pendingInvitations(trip,actor));
                 if(collection.equals("tasks"))return id==null?tasks.list(trip,actor):Map.of("task",tasks.visible(tasks.get(trip,id,actor,"read",false,true)));
                 throw DomainFailure.notFound();
             });send(response,200,result);return;
@@ -94,12 +95,14 @@ public class ApiController implements org.springframework.boot.webmvc.error.Erro
             result=mutations.mutate(session,key,method,path,raw,()->tasks.authorize(trip,id,actor,null),()->tasks.delete(trip,id,actor,raw));
         } else if("invitations".equals(collection) && id==null && method.equals("POST")) {
             result=mutations.mutate(session,key,method,path,raw,()->trips.member(trip,actor,"admin",true),()->trips.invite(trip,actor,raw,auth));
+        } else if("invitations".equals(collection) && id!=null && method.equals("DELETE")) {
+            result=mutations.mutate(session,key,method,path,raw,()->{trips.member(trip,actor,"admin",true);trips.managedInvitation(trip,id);},()->trips.revokeInvitation(trip,id,raw));
         } else throw DomainFailure.notFound();send(response,result,false);
     }
     <T> T read(AuthenticationService.Session session,java.util.function.Supplier<T> action) {return mutations.transaction(()->{auth.current(session,true,false);return action.get();});}
     Map<String,Object> sessionBody(AuthenticationService.Login result) {
         Map<String,Object> body=new LinkedHashMap<>(result.body());
-        body.put("features",Map.of("places",true,"itinerary",true,"maps",true));return body;
+        body.put("features",Map.of("places",true,"itinerary",true,"maps",true,"invitationManagement",true));return body;
     }
     void itinerary(HttpServletRequest request,HttpServletResponse response,AuthenticationService.Session session,String path,String method,Matcher match) throws IOException {
         String trip=match.group(1),id=match.group(2),actor=session.userId();

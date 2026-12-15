@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp, rm} from 'node:fs/promises';
+import {mkdtemp, readFile, rm} from 'node:fs/promises';
+import {runInNewContext} from 'node:vm';
 import {tmpdir} from 'node:os';
 import {join as pathJoin} from 'node:path';
 import {once} from 'node:events';
@@ -360,4 +361,89 @@ test('authentication attempts are bounded before expensive password work', async
   const limited=await a.call('/api/login',{method:'POST',body:{}});
   assert.equal(limited.status,429);
   assert.equal(limited.data.error.code,'RATE_LIMIT');
+});
+
+// Exercise the shipped dialog handlers with a deferred list request, without a browser or real links.
+async function invitationDialogFixture() {
+  const source=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
+  const control=()=>({dataset:{},disabled:false,classList:{toggle(){}},focus(){this.focused=true;}});
+  const submit=control(),refresh=control(),input=control(),error={},status={};
+  const result={dataset:{},hidden:true,replaceChildren(){this.innerHTML='';},insertAdjacentHTML(){},
+    querySelector(){return this.innerHTML.includes('inviteLink')?input:null;}};
+  const list={replaceChildren(){this.innerHTML='';},querySelector(){return {querySelector:control};}};
+  const section={dataset:{},isConnected:true,setAttribute(){},querySelectorAll:()=>[refresh],
+    querySelector:s=>s==='.invitation-list'?list:s==='.invitation-status'?status:s.includes('refresh-invitations')?refresh:null};
+  const form={id:'invite-form',dataset:{tripId:'t'},isConnected:true,elements:{role:{value:'viewer'}},
+    setAttribute(){},querySelectorAll:()=>[submit],querySelector:s=>s==='#invite-result'?result:s==='.form-error'?error:submit};
+  const dialog={open:true,addEventListener(){},querySelector:s=>s==='.pending-invitations'?section:section.querySelector(s)};
+  const row=id=>({id,version:1,role:'viewer',expiresAt:Date.now()+60000});
+  const ctx={identity:0,tripId:'t',sequence:0,form,rows:[]};
+  const actions=runInNewContext(source.replace('void start();','')+`
+    state.trip={id:'t'};
+    invitationDialog=ctx;
+    api=request;
+    ({load:()=>loadInvitations(ctx),create:()=>submitInvite(ctx.form),pending:pendingInvitationRevocations,
+      confirm:row=>showInvitationConfirmation(ctx,dialog.querySelector('.invitation-list').querySelector('li'),row,true)})
+  `,{ctx,window:{addEventListener(){}},document:{querySelector:()=>dialog,addEventListener(){}},
+    location:{hash:'#trip/t/home',origin:'https://example.invalid'},crypto:{randomUUID},setTimeout(){},clearTimeout(){},
+    request:async (path,options)=>{
+      if(!options)return ctx.response;
+      ctx.posts++;
+      return {invitation:{...row('new'),token:'synthetic'}};
+    }});
+  ctx.posts=0;
+  ctx.response={invitations:[row('a'),row('b')]};
+  return {ctx,submit,refresh,result,input,error,...actions};
+}
+
+test('an unresolved cancellation cannot erase a different new invitation or steal focus',async()=>{
+  const ui=await invitationDialogFixture();
+  await ui.load();
+  ui.pending.set('a',{tripId:'t',version:1,key:'same-retry-key'});
+  await ui.create();
+  assert.equal(ui.ctx.posts,1);
+  assert.equal(ui.result.hidden,false);
+  assert.equal(ui.result.dataset.invitationId,'new');
+  assert.ok(ui.input.focused);
+  assert.ok(!ui.error.textContent);
+  assert.equal(ui.pending.get('a').key,'same-retry-key');
+  ui.confirm(ui.ctx.rows[0]);
+  assert.equal(ui.result.hidden,false);
+  ui.confirm(ui.ctx.rows[2]);
+  assert.equal(ui.result.hidden,true);
+});
+
+test('returning from a retry preserves the old intent and allows a new share',async()=>{
+  const ui=await invitationDialogFixture();
+  await ui.load();
+  ui.pending.set('a',{tripId:'t',version:1,key:'original',dismissed:true});
+  await ui.create();
+  assert.equal(ui.result.hidden,false);
+  assert.ok(ui.input.focused);
+  assert.equal(ui.pending.get('a').key,'original');
+  assert.equal(ui.ctx.rows.length,3);
+});
+
+test('initial and refresh reads finish before creation, with no dropped rows or stuck buttons',async()=>{
+  const ui=await invitationDialogFixture();
+  for(const fail of [true,false,false]){
+    const response=ui.ctx.response;
+    const deferred=Promise.withResolvers();
+    ui.ctx.response=deferred.promise;
+    const loading=ui.load();
+    assert.ok(ui.refresh.disabled && ui.submit.disabled);
+    await ui.create();
+    assert.equal(ui.ctx.posts,0);
+    if(fail)deferred.reject(new Error('offline'));
+    else deferred.resolve(response);
+    await loading;
+    ui.ctx.response=response;
+    assert.equal(ui.refresh.disabled,false);
+    assert.equal(ui.submit.disabled,fail);
+  }
+  await ui.create();
+  assert.equal(ui.ctx.posts,1);
+  assert.deepEqual(Array.from(ui.ctx.rows,row=>row.id),['a','b','new']);
+  assert.equal(ui.refresh.disabled,false);
+  assert.equal(ui.submit.disabled,false);
 });

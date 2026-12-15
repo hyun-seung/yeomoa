@@ -7,6 +7,7 @@ COPY backend/src/main/resources/db/migration/V1__initial.sql backend/src/main/re
 COPY backend/src/main/resources/db/migration/V2__places.sql backend/src/main/resources/db/migration/V2__places.sql
 COPY backend/src/main/resources/db/migration/V3__itinerary.sql backend/src/main/resources/db/migration/V3__itinerary.sql
 COPY backend/src/main/resources/db/migration/V4__google_places.sql backend/src/main/resources/db/migration/V4__google_places.sql
+COPY backend/src/main/resources/db/migration/V5__invitation_management.sql backend/src/main/resources/db/migration/V5__invitation_management.sql
 COPY public/index.html public/app.css public/app.js public/maps.js public/
 COPY assets/brand/yeomoa-icon.png assets/brand/yeomoa-icon.png
 RUN --mount=type=cache,target=/root/.m2 cd backend && mvn -B -ntp -Dmaven.test.skip=true package

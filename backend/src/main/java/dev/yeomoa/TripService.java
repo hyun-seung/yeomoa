@@ -15,7 +15,7 @@ public class TripService {
         if(m==null) throw DomainFailure.notFound();
         String role=(String)m.get("role");
         if(mode.equals("write") && role.equals("viewer")) throw new DomainFailure(403,"READ_ONLY","열람자는 변경할 수 없어요.");
-        if(mode.equals("admin") && !role.equals("admin")) throw new DomainFailure(403,"ADMIN_ONLY","관리자만 초대할 수 있어요.");
+        if(mode.equals("admin") && !role.equals("admin")) throw new DomainFailure(403,"ADMIN_ONLY","관리자만 초대를 관리할 수 있어요.");
         return role;
     }
     void lockMembers(String trip,String actor,String other,String mode) {
@@ -60,13 +60,45 @@ public class TripService {
     }
     MutationService.Reply invite(String trip,String actor,Object raw,AuthenticationService auth) {
         Map<String,Object> b=Input.object(raw,List.of("role"));String role=Input.choice(b.get("role"),List.of("editor","viewer"),"INVALID_ROLE","편집자 또는 열람자를 선택해 주세요.");
-        String token=auth.token();long expiry=System.currentTimeMillis()+86400000;
-        db.update("INSERT INTO invitations VALUES(?,?,?,?,?,NULL)",AuthenticationService.digest(token),trip,actor,role,expiry);
-        return MutationService.Reply.of(201,Map.of("invitation",Input.map("token",token,"role",role,"expiresAt",expiry)),"invitation",trip);
+        String token=auth.token(),id=Sql.id();long expiry=System.currentTimeMillis()+86400000;
+        db.update("INSERT INTO invitations(token_hash,trip_id,creator_id,role,expires_at,id) VALUES(?,?,?,?,?,?)",AuthenticationService.digest(token),trip,actor,role,expiry,id);
+        return MutationService.Reply.of(201,Map.of("invitation",Input.map("id",id,"version",1,"token",token,"role",role,"expiresAt",expiry)),"invitation",trip);
+    }
+    List<Map<String,Object>> pendingInvitations(String trip,String actor) {
+        member(trip,actor,"admin",true);
+        return db.queryForList("SELECT i.id,i.version,i.role,i.expires_at FROM invitations i JOIN memberships m ON m.trip_id=i.trip_id AND m.user_id=i.creator_id AND m.role='admin' WHERE i.trip_id=? AND i.used_by IS NULL AND i.revoked_at IS NULL AND i.expires_at>? ORDER BY i.expires_at,i.id COLLATE \"C\"",trip,System.currentTimeMillis()).stream().map(Sql::publicRow).toList();
+    }
+    Map<String,Object> managedInvitation(String trip,String id) {
+        Map<String,Object> i=Sql.one(db,"SELECT * FROM invitations WHERE trip_id=? AND id=? FOR UPDATE",trip,id);
+        if(i==null)throw DomainFailure.notFound();return i;
+    }
+    boolean pendingInvitation(Map<String,Object> i) {
+        return i.get("used_by")==null && i.get("revoked_at")==null && ((Number)i.get("expires_at")).longValue()>System.currentTimeMillis();
+    }
+    MutationService.Reply revokeInvitation(String trip,String id,Object raw) {
+        long version=Input.version(Input.object(raw,List.of("version")).get("version"));
+        Map<String,Object> i=managedInvitation(trip,id);
+        if(!pendingInvitation(i) || ((Number)i.get("version")).longValue()!=version || version==9007199254740991L)
+            throw new DomainFailure(409,"INVITE_CHANGED","초대가 변경되었거나 더 이상 사용할 수 없어요. 목록을 새로고침해 주세요.");
+        db.update("UPDATE invitations SET revoked_at=?,version=version+1 WHERE id=?",System.currentTimeMillis(),id);
+        return MutationService.Reply.of(200,Map.of("invitation",Input.map("id",id,"version",version+1,"revoked",true)),"invitation-revocation",trip);
+    }
+    // Legacy and imported creation receipts contain only a token and trip reference.
+    // Resolve them under the same row lock as acceptance/revocation before redisclosure.
+    String replayInvitation(String actor,String text) {
+        Map<?,?> body=tools.jackson.databind.json.JsonMapper.builder().build().readValue(text,Map.class);
+        if(!(body.get("invitation") instanceof Map<?,?> original) || !(original.get("token") instanceof String token))throw DomainFailure.notFound();
+        Map<String,Object> i=Sql.one(db,"SELECT * FROM invitations WHERE token_hash=? FOR UPDATE",AuthenticationService.digest(token));
+        if(i==null)throw DomainFailure.notFound();
+        member((String)i.get("trip_id"),actor,"admin",true);
+        member((String)i.get("trip_id"),(String)i.get("creator_id"),"admin",true);
+        if(!pendingInvitation(i))throw new DomainFailure(410,"INVITE_INACTIVE","이 초대는 더 이상 사용할 수 없어요. 목록을 새로고침해 주세요.");
+        return MutationService.json(Map.of("invitation",Input.map("id",i.get("id"),"version",i.get("version"),"token",token,"role",i.get("role"),"expiresAt",i.get("expires_at"))));
     }
     Map<String,Object> invitation(String token,String actor,boolean lock) {
         Map<String,Object> i=Sql.one(db,"SELECT * FROM invitations WHERE token_hash=?"+(lock?" FOR UPDATE":""),AuthenticationService.digest(token));
         if(i==null || i.get("used_by")!=null && !i.get("used_by").equals(actor)) throw DomainFailure.notFound();
+        if(i.get("revoked_at")!=null)throw new DomainFailure(410,"INVITE_INACTIVE","이 초대는 더 이상 사용할 수 없어요. 새 링크를 요청해 주세요.");
         String trip=(String)i.get("trip_id"),creator=(String)i.get("creator_id");
         if(i.get("used_by")!=null) member(trip,actor,"read",lock);
         else {
@@ -85,7 +117,7 @@ public class TripService {
         if(i.get("used_by")!=null) throw new DomainFailure(409,"INVITE_USED","이미 사용한 초대예요. 내 여행에서 확인해 주세요.");
         if(Sql.one(db,"SELECT role FROM memberships WHERE trip_id=? AND user_id=?",trip,actor)!=null) throw new DomainFailure(409,"ALREADY_MEMBER","이미 참여한 여행이에요.");
         db.update("INSERT INTO memberships VALUES(?,?,?)",trip,actor,i.get("role"));
-        db.update("UPDATE invitations SET used_by=? WHERE token_hash=?",actor,AuthenticationService.digest(token));
+        Input.changed(db.update("UPDATE invitations SET used_by=?,version=version+1 WHERE token_hash=? AND version<9007199254740991",actor,AuthenticationService.digest(token)));
         return MutationService.Reply.of(200,Input.map("tripId",trip,"role",i.get("role")),"membership",trip);
     }
 }

@@ -517,3 +517,14 @@ input,select {width: 100%; min-width: 0; border: 1px solid #cdd8c3; border-radiu
 .map-number.is-selected {background:#9b4c21;outline:3px solid white}
 .timeline>li:focus {outline:2px solid var(--green);outline-offset:4px;border-radius:12px}
 @media(max-width:600px) {.day-summary,.schedule-guidance {padding:16px}.schedule-guidance ul {padding-left:18px}.day-route .text-link {min-height:44px;display:inline-flex;align-items:center}.maps-day {align-items:start;gap:10px}}
+.pending-invitations {margin-top:1.5rem;border-top:1px solid var(--line, #dbe2df);padding-top:1rem;}
+.invitation-heading {display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap;}
+.invitation-heading h3 {margin:0;font-size:1rem;}
+.invitation-list ul {list-style:none;margin:0;padding:0;}
+.invitation-list li {border-top:1px solid var(--line, #dbe2df);padding:1rem 0;display:flex;align-items:flex-start;gap:.6rem;flex-wrap:wrap;}
+.invitation-details {display:grid;gap:.3rem;flex:1 1 200px;font-size:.85rem;}
+.invitation-details > span:last-child {word-break:keep-all;}
+.invitation-reference {display:block;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;font-weight:650;}
+.invitation-confirm {flex:1 1 100%;padding:.75rem;background:#fff4ed;border:1px solid #d5a689;border-radius:12px;}
+.invitation-confirm p {margin-top:0;}
+.invitation-status {font-size:.85rem;line-height:1.6;}

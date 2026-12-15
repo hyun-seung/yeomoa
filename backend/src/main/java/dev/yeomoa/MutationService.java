@@ -56,7 +56,9 @@ public class MutationService {
         if(!p.get("fingerprint").equals(fingerprint)) throw new DomainFailure(409,"IDEMPOTENCY_CONFLICT","같은 재시도 키로 다른 내용을 저장할 수 없어요.");
         String type=(String)p.get("resource_type"), id=(String)p.get("resource_id");
         authorizeResource(actor,type,id,method);
-        return new Reply(((Number)p.get("status")).intValue(),(String)p.get("response_text"),type,id,true);
+        String text=(String)p.get("response_text");
+        if(type.equals("invitation"))text=trips.replayInvitation(actor,text);
+        return new Reply(((Number)p.get("status")).intValue(),text,type,id,true);
     }
     void authorizeResource(String actor,String type,String id,String method) {
         switch(type) {
@@ -67,7 +69,8 @@ public class MutationService {
                 trips.member((String)row.get("trip_id"),actor,"write",true);
                 if(Boolean.TRUE.equals(row.get("deleted")) && !method.equals("DELETE"))throw DomainFailure.notFound();
             }
-            case "trip", "invitation", "membership" -> trips.member(id,actor,type.equals("membership") ? "read" : "write",true);
+            case "invitation", "invitation-revocation" -> trips.member(id,actor,"admin",true);
+            case "trip", "membership" -> trips.member(id,actor,type.equals("membership") ? "read" : "write",true);
             case "task" -> {
                 Map<String,Object> row=Sql.one(db,"SELECT trip_id,creator_id,scope FROM tasks WHERE id=?",id);
                 if(row==null) throw DomainFailure.notFound();
