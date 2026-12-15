@@ -1,0 +1,363 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join as pathJoin} from 'node:path';
+import {once} from 'node:events';
+import {randomUUID, randomBytes} from 'node:crypto';
+import {request as httpRequest} from 'node:http';
+import {createServer as reserveSocket} from 'node:net';
+import {spawn} from 'node:child_process';
+import {createApp} from '../server/index.mjs';
+import {digest} from '../server/security.mjs';
+
+async function fixture(t) {
+  const directory = await mkdtemp(pathJoin(tmpdir(), 'yeomoa-test-'));
+  const dbPath = pathJoin(directory, 'test.sqlite');
+  let app;
+  let origin;
+  async function start() {
+    app = createApp({dbPath});
+    app.server.listen(0, '127.0.0.1');
+    await once(app.server, 'listening');
+    origin = `http://127.0.0.1:${app.server.address().port}`;
+  }
+  await start();
+  t.after(async () => { await app.close(); await rm(directory, {recursive:true,force:true}); });
+  const f = {get db() {return app.db;}, get origin() {return origin;}, dbPath,
+    async restart() { await app.close(); await start(); }};
+  f.client = () => {
+    let cookie = '';
+    let csrf = '';
+    const client = {
+      get cookie() {return cookie;}, get csrf() {return csrf;},
+      async call(path, {method='GET',body,key,headers={},cookie:overrideCookie} = {}) {
+        const response = await fetch(origin + path, {method,headers:{
+          Cookie:overrideCookie ?? cookie, ...(method !== 'GET' ? {Origin:origin,'X-CSRF-Token':csrf,'Content-Type':'application/json'} : {}),
+          ...(key ? {'Idempotency-Key':key} : {}), ...headers,
+        }, ...(body !== undefined ? {body:JSON.stringify(body)} : {})});
+        const setCookie = response.headers.get('set-cookie');
+        if (setCookie) cookie = setCookie.split(';')[0];
+        const data = await response.json();
+        if (data.csrf) csrf = data.csrf;
+        return {status:response.status, data, headers:response.headers};
+      },
+      async register(username) {
+        await client.call('/api/session');
+        const password = randomBytes(24).toString('base64url');
+        const result = await client.call('/api/register', {method:'POST',body:{username,displayName:username,password}});
+        assert.equal(result.status, 201);
+        return {id:result.data.user.id, username, password};
+      },
+      async write(path, body, method='POST', key=randomUUID()) {return client.call(path, {method,body,key});},
+    };
+    return client;
+  };
+  return f;
+}
+
+const tripBody = {name:'검증용 여행', destination:'검증 도시', startDate:null, endDate:null};
+const taskBody = {name:'준비 확인', status:'todo', scope:'shared', dueDate:null, assigneeId:null};
+async function trip(client, body=tripBody) {
+  const result = await client.write('/api/trips', body);
+  assert.equal(result.status, 201);
+  return result.data.trip;
+}
+async function task(client, tripId, body=taskBody) {
+  const result = await client.write(`/api/trips/${tripId}/tasks`, body);
+  assert.equal(result.status, 201);
+  return result.data.task;
+}
+async function join(admin, guest, tripId, role='editor') {
+  const result = await admin.write(`/api/trips/${tripId}/invitations`, {role});
+  assert.equal(result.status, 201);
+  const accepted = await guest.write('/api/invitations/accept', {token:result.data.invitation.token});
+  assert.equal(accepted.status, 200);
+  assert.equal(accepted.data.role, role);
+  return result.data.invitation.token;
+}
+
+test('auth: anonymous rejection, salted scrypt, token hashes, CSRF, same origin, login and logout invalidation', async t => {
+  const f = await fixture(t);
+  const a = f.client();
+  assert.equal((await a.call('/api/trips')).status, 401);
+  await a.call('/api/session');
+  assert.equal((await a.call('/api/register', {method:'POST',body:{},headers:{'X-CSRF-Token':''}})).status, 403);
+  const account = await a.register('alpha');
+  const raw = a.cookie.split('=')[1];
+  const user = f.db.prepare('SELECT * FROM users WHERE id=?').get(account.id);
+  assert.notEqual(user.passwordHash, account.password);
+  assert.equal(user.passwordHash.length,128);
+  assert.equal(user.salt.length,32);
+  const b=f.client(); await b.call('/api/session');
+  const second=await b.call('/api/register',{method:'POST',body:{username:'bravo',displayName:'bravo',password:account.password}});
+  assert.equal(second.status,201);
+  const secondHash=f.db.prepare('SELECT salt,passwordHash FROM users WHERE id=?').get(second.data.user.id);
+  assert.notEqual(secondHash.salt,user.salt);
+  assert.notEqual(secondHash.passwordHash,user.passwordHash);
+  assert.ok(f.db.prepare('SELECT 1 FROM sessions WHERE tokenHash=?').get(digest(raw)));
+  assert.equal(f.db.prepare('SELECT 1 FROM sessions WHERE tokenHash=?').get(raw), undefined);
+  const session = await a.call('/api/session');
+  assert.equal(session.data.user.id, account.id);
+  for (const headers of [{'X-CSRF-Token':'x'}, {'X-CSRF-Token':'é'.repeat(43)}, {Origin:'http://foreign.invalid'}, {Origin:''}, {'Sec-Fetch-Site':'cross-site'}]) {
+    assert.equal((await a.call('/api/trips', {method:'POST',body:tripBody,key:randomUUID(),headers})).status, 403);
+  }
+  const oldCookie = a.cookie;
+  const logout = await a.call('/api/logout',{method:'POST',body:{}});
+  assert.equal(logout.status,200);
+  assert.match(logout.headers.get('set-cookie'), /HttpOnly; SameSite=Strict; Max-Age=0/);
+  assert.equal((await a.call('/api/trips', {cookie:oldCookie})).status,401);
+  await a.call('/api/session');
+  assert.equal((await a.call('/api/login',{method:'POST',body:{username:account.username,password:'incorrect-test-value'}})).status,401);
+  const login = await a.call('/api/login',{method:'POST',body:{username:account.username,password:account.password}});
+  assert.equal(login.status,200);
+  assert.match(login.headers.get('set-cookie'), /HttpOnly; SameSite=Strict/);
+  assert.deepEqual((await a.call('/api/trips')).data.trips,[]);
+  f.db.prepare('UPDATE sessions SET expiresAt=0').run();
+  assert.equal((await a.call('/api/trips')).status,401);
+});
+
+test('empty DB, trip date contracts, updates and actual server/SQLite reopen persistence', async t => {
+  const f = await fixture(t);
+  assert.equal(f.db.prepare('SELECT count(*) n FROM users').get().n,0);
+  const a = f.client();
+  await a.register('alpha');
+  assert.deepEqual((await a.call('/api/trips')).data.trips,[]);
+  const undated = await trip(a);
+  assert.equal(undated.startDate,null);
+  for (const dates of [{startDate:'2027-02-29',endDate:'2027-03-01'}, {startDate:'2028-02-29'}, {startDate:'2028-03-01',endDate:'2028-02-29'}]) {
+    assert.equal((await a.write('/api/trips',{...tripBody,...dates})).status,400);
+  }
+  const dated = await trip(a,{...tripBody,startDate:'2028-02-29',endDate:'2028-03-01'});
+  const update = await a.write(`/api/trips/${dated.id}`,{...tripBody,name:'변경 여행',startDate:'2028-02-29',endDate:'2028-02-29',version:dated.version},'PUT');
+  assert.equal(update.status,200);
+  const todo = await task(a,dated.id);
+  assert.equal(todo.assigneeId,null);
+  assert.equal((await a.call(`/api/trips/${dated.id}`)).data.trip.version,2);
+  await f.restart();
+  const reopened = await a.call(`/api/trips/${dated.id}`);
+  assert.equal(reopened.status,200);
+  assert.equal(reopened.data.trip.name,'변경 여행');
+  assert.equal(reopened.data.trip.startDate,'2028-02-29');
+  assert.equal((await a.call(`/api/trips/${dated.id}/tasks`)).data.tasks[0].id,todo.id);
+  assert.equal((await a.call('/api/trips')).data.trips.length,2);
+});
+
+test('tasks support four states, optional fields, valid members, private scope and finite completion', async t => {
+  const f = await fixture(t);
+  const a = f.client(), b = f.client();
+  await a.register('alpha');
+  const userB = await b.register('bravo');
+  const tr = await trip(a);
+  assert.deepEqual((await a.call(`/api/trips/${tr.id}/tasks`)).data.completion,{done:0,total:0,percent:0});
+  await task(a,tr.id,{...taskBody,status:'na'});
+  assert.equal((await a.call(`/api/trips/${tr.id}/tasks`)).data.completion.percent,0);
+  assert.equal((await a.write(`/api/trips/${tr.id}/tasks`,{...taskBody,assigneeId:userB.id})).status,400);
+  await join(a,b,tr.id);
+  for (const status of ['todo','progress','done']) await task(a,tr.id,{...taskBody,status,assigneeId:userB.id,dueDate:'2028-02-29'});
+  const list = (await a.call(`/api/trips/${tr.id}/tasks`)).data;
+  assert.equal(list.tasks.length,4);
+  assert.deepEqual(list.completion,{done:1,total:3,percent:33});
+  assert.equal((await a.write(`/api/trips/${tr.id}/tasks`,{...taskBody,dueDate:'2027-02-29'})).status,400);
+  const change = await a.write(`/api/trips/${tr.id}/tasks/${list.tasks[0].id}`,{...taskBody,status:'done',version:1},'PUT');
+  assert.equal(change.status,200);
+  assert.equal(change.data.task.assigneeId,null);
+  assert.equal((await a.write(`/api/trips/${tr.id}/tasks/${list.tasks[0].id}`,{version:2},'DELETE')).status,200);
+  assert.equal((await a.call(`/api/trips/${tr.id}/tasks/${list.tasks[0].id}`)).status,404);
+});
+
+test('membership isolation and private tasks do not grant access to their chosen assignee', async t => {
+  const f = await fixture(t);
+  const a=f.client(), b=f.client(), stranger=f.client();
+  await a.register('alpha');
+  const userB = await b.register('bravo');
+  await stranger.register('charlie');
+  const tr = await trip(a), other = await trip(stranger);
+  const shared = await task(a,tr.id);
+  for (const path of [`/api/trips/${tr.id}`,`/api/trips/${tr.id}/tasks`,`/api/trips/${tr.id}/members`,`/api/trips/${tr.id}/tasks/${shared.id}`]) assert.equal((await b.call(path)).status,404);
+  assert.equal((await b.write(`/api/trips/${tr.id}`,{...tripBody,version:1},'PUT')).status,404);
+  await join(a,b,tr.id);
+  const privateTask = await task(a,tr.id,{...taskBody,name:'개인 준비',scope:'private',assigneeId:userB.id});
+  const bTasks = (await b.call(`/api/trips/${tr.id}/tasks`)).data.tasks;
+  assert.deepEqual(bTasks.map(item=>item.id),[shared.id]);
+  for (const method of ['GET','PUT','DELETE']) {
+    const result = method === 'GET' ? await b.call(`/api/trips/${tr.id}/tasks/${privateTask.id}`) : await b.write(`/api/trips/${tr.id}/tasks/${privateTask.id}`,method === 'PUT' ? {...taskBody,version:1} : {version:1},method);
+    assert.equal(result.status,404);
+    assert.equal(JSON.stringify(result.data).includes('개인 준비'),false);
+  }
+  assert.equal((await a.call(`/api/trips/${other.id}/tasks/${privateTask.id}`)).status,404);
+  assert.equal((await b.write(`/api/trips/${tr.id}/invitations`,{role:'editor'})).status,403);
+  assert.equal((await b.write(`/api/trips/${tr.id}/tasks/${shared.id}`,{...taskBody,scope:'private',version:1},'PUT')).status,403);
+  assert.equal((await b.write(`/api/trips/${tr.id}/tasks/${shared.id}`,{...taskBody,status:'progress',version:1},'PUT')).status,200);
+  assert.equal((await stranger.write(`/api/trips/${tr.id}/tasks`,taskBody)).status,404);
+  assert.equal((await a.write(`/api/trips/${tr.id}/tasks`,{...taskBody,creatorId:userB.id})).status,400);
+});
+
+test('single-use expiring invitations and server-owned viewer permissions', async t => {
+  const f=await fixture(t);
+  const a=f.client(), b=f.client(), c=f.client();
+  await a.register('alpha'); await b.register('bravo'); await c.register('charlie');
+  const tr=await trip(a), todo=await task(a,tr.id);
+  assert.equal((await a.write(`/api/trips/${tr.id}/invitations`,{role:'admin'})).status,400);
+  const raw=await join(a,b,tr.id,'viewer');
+  assert.ok(f.db.prepare('SELECT 1 FROM invitations WHERE tokenHash=?').get(digest(raw)));
+  assert.equal((await c.write('/api/invitations/accept',{token:raw})).status,404);
+  for (const [path,body,method] of [
+    [`/api/trips/${tr.id}`,{...tripBody,version:1},'PUT'],
+    [`/api/trips/${tr.id}/tasks`,taskBody,'POST'],
+    [`/api/trips/${tr.id}/tasks/${todo.id}`,{...taskBody,version:1},'PUT'],
+    [`/api/trips/${tr.id}/tasks/${todo.id}`,{version:1},'DELETE'],
+    [`/api/trips/${tr.id}/invitations`,{role:'editor'},'POST'],
+  ]) assert.equal((await b.write(path,body,method)).status,403);
+  assert.equal((await b.call(`/api/trips/${tr.id}/tasks`)).status,200);
+  const expired=await a.write(`/api/trips/${tr.id}/invitations`,{role:'editor'});
+  f.db.prepare('UPDATE invitations SET expiresAt=0 WHERE tokenHash=?').run(digest(expired.data.invitation.token));
+  assert.equal((await c.write('/api/invitations/accept',{token:expired.data.invitation.token})).status,410);
+  const invite=await a.write(`/api/trips/${tr.id}/invitations`,{role:'editor'});
+  assert.equal((await c.write('/api/invitations/accept',{token:invite.data.invitation.token,role:'admin'})).status,400);
+});
+
+test('concurrent old-version trip/task updates and deletion are rejected without losing newer data', async t => {
+  const f=await fixture(t); const a=f.client(),b=f.client();
+  await a.register('alpha'); await b.register('bravo');
+  const tr=await trip(a); await join(a,b,tr.id);
+  const [one,two]=await Promise.all([
+    a.write(`/api/trips/${tr.id}`,{...tripBody,name:'편집 A',version:1},'PUT'),
+    b.write(`/api/trips/${tr.id}`,{...tripBody,name:'편집 B',version:1},'PUT'),
+  ]);
+  assert.deepEqual([one.status,two.status].sort(),[200,409]);
+  const winner=(one.status===200?one:two).data.trip;
+  assert.equal((await a.call(`/api/trips/${tr.id}`)).data.trip.name,winner.name);
+  const todo=await task(a,tr.id);
+  assert.equal((await b.write(`/api/trips/${tr.id}/tasks/${todo.id}`,{...taskBody,name:'최신 항목',version:1},'PUT')).status,200);
+  assert.equal((await a.write(`/api/trips/${tr.id}/tasks/${todo.id}`,{...taskBody,name:'오래된 입력',version:1},'PUT')).status,409);
+  assert.equal((await a.write(`/api/trips/${tr.id}/tasks/${todo.id}`,{version:1},'DELETE')).status,409);
+  const latest=(await a.call(`/api/trips/${tr.id}/tasks/${todo.id}`)).data.task;
+  assert.equal(latest.name,'최신 항목');
+  assert.equal(latest.version,2);
+  assert.equal((await a.write(`/api/trips/${tr.id}/tasks/${todo.id}`,{version:2},'DELETE')).status,200);
+});
+
+test('persisted idempotency binds actor, route, method and payload, and does not cache errors', async t => {
+  const f=await fixture(t); const a=f.client(); await a.register('alpha');
+  const key=randomUUID();
+  const [first,retry]=await Promise.all([a.write('/api/trips',tripBody,'POST',key),a.write('/api/trips',tripBody,'POST',key)]);
+  assert.equal(first.status,201); assert.equal(retry.status,201);
+  assert.equal(first.data.trip.id,retry.data.trip.id);
+  assert.equal((await a.call('/api/trips')).data.trips.length,1);
+  assert.equal((await a.write('/api/trips',{...tripBody,name:'다른 의도'},'POST',key)).status,409);
+  const path=`/api/trips/${first.data.trip.id}/tasks`, taskKey=randomUUID();
+  const created=await a.write(path,taskBody,'POST',taskKey);
+  assert.equal(created.status,201);
+  const target=path+'/'+created.data.task.id;
+  const updateKey=randomUUID(), updateBody={...taskBody,status:'done',version:1};
+  assert.equal((await a.write(target,updateBody,'PUT',updateKey)).status,200);
+  assert.equal((await a.write(target,updateBody,'PUT',updateKey)).data.task.version,2);
+  assert.equal((await a.write(path,taskBody,'POST',key)).status,409);
+  const errorKey=randomUUID();
+  assert.equal((await a.write(target,{...taskBody,version:1},'PUT',errorKey)).status,409);
+  assert.equal(f.db.prepare('SELECT 1 FROM idempotency WHERE key=?').get(errorKey),undefined);
+  const deleteKey=randomUUID();
+  assert.equal((await a.write(target,{version:2},'DELETE',deleteKey)).status,200);
+  await f.restart();
+  assert.equal((await a.write(target,{version:2},'DELETE',deleteKey)).status,200);
+  assert.equal((await a.write('/api/trips',tripBody,'POST',key)).data.trip.id,first.data.trip.id);
+  const createReplay=await a.write(path,taskBody,'POST',taskKey);
+  assert.equal(createReplay.data.task.id,created.data.task.id);
+  assert.equal((await a.call(path)).data.tasks.length,0);
+});
+
+test('replay rechecks current visibility, membership and mutation role', async t => {
+  const f=await fixture(t); const a=f.client(), b=f.client();
+  await a.register('alpha'); const userB=await b.register('bravo');
+  const tr=await trip(a); await join(a,b,tr.id);
+  const path=`/api/trips/${tr.id}/tasks`, shared=await task(a,tr.id);
+  const key=randomUUID(), body={...taskBody,status:'progress',version:1};
+  assert.equal((await b.write(path+'/'+shared.id,body,'PUT',key)).status,200);
+  assert.equal((await a.write(path+'/'+shared.id,{...taskBody,scope:'private',version:2},'PUT')).status,200);
+  assert.equal((await b.write(path+'/'+shared.id,body,'PUT',key)).status,404);
+  const createKey=randomUUID();
+  assert.equal((await b.write(path,taskBody,'POST',createKey)).status,201);
+  f.db.prepare("UPDATE memberships SET role='viewer' WHERE tripId=? AND userId=?").run(tr.id,userB.id);
+  assert.equal((await b.write(path,taskBody,'POST',createKey)).status,403);
+  f.db.prepare('DELETE FROM memberships WHERE tripId=? AND userId=?').run(tr.id,userB.id);
+  assert.equal((await b.write(path,taskBody,'POST',createKey)).status,404);
+});
+
+test('allowlisted static paths, traversal protection, security headers and request size limits', async t => {
+  const f=await fixture(t);
+  const index=await fetch(f.origin+'/');
+  assert.equal(index.status,200);
+  assert.match(index.headers.get('content-security-policy'),/frame-ancestors 'none'/);
+  assert.equal(index.headers.get('referrer-policy'),'no-referrer');
+  assert.match(await index.text(),/Yeomoa/);
+  for (const path of ['/.local/yeomoa.sqlite','/server/api.mjs','/AGENTS.md','/preview/app.html','/../README.md','/%2e%2e/.local/yeomoa.sqlite','/assets/brand/../../README.md']) {
+    const status=await new Promise((resolve,reject) => {
+      const req=httpRequest(f.origin,{path},res=>{res.resume();resolve(res.statusCode);});
+      req.on('error',reject);req.end();
+    });
+    assert.equal(status,404);
+  }
+  assert.equal((await fetch(f.origin+'/assets/brand/yeomoa-icon.png')).status,200);
+  const foreignHost = await new Promise((resolve,reject) => {
+    const req=httpRequest(f.origin,{headers:{Host:'foreign.invalid'}},res=>{res.resume();resolve(res.statusCode);});
+    req.on('error',reject);req.end();
+  });
+  assert.equal(foreignHost,403);
+  const a=f.client(); await a.register('alpha');
+  assert.equal((await a.write('/api/trips',{...tripBody,name:'x'.repeat(17000)})).status,413);
+  assert.equal((await a.call('/api/trips',{method:'POST',body:tripBody,headers:{'Content-Type':'text/plain'},key:randomUUID()})).status,415);
+});
+
+test('separate Node process restart preserves sessions, trip/task data and successful creation keys', {timeout:20000}, async t => {
+  const directory=await mkdtemp(pathJoin(tmpdir(),'yeomoa-process-test-'));
+  const socket=reserveSocket(); socket.listen(0,'127.0.0.1'); await once(socket,'listening');
+  const port=socket.address().port;
+  await new Promise(resolve=>socket.close(resolve));
+  const origin=`http://127.0.0.1:${port}`;
+  let child;
+  async function stop() {
+    if (!child || child.exitCode !== null) return;
+    const exited=once(child,'exit'); child.kill('SIGTERM'); await exited;
+  }
+  t.after(async()=>{await stop();await rm(directory,{recursive:true,force:true});});
+  async function start() {
+    child=spawn(process.execPath,['server/index.mjs'],{cwd:new URL('../',import.meta.url),env:{...process.env,PORT:String(port),YEOMOA_DB:pathJoin(directory,'process.sqlite')},stdio:['ignore','pipe','pipe']});
+    await new Promise((resolve,reject)=>{
+      let output='';
+      child.stdout.on('data',chunk=>{output+=chunk.toString();if(output.includes('Yeomoa local development:'))resolve();});
+      child.once('error',reject);
+      child.once('exit',code=>reject(new Error(`Test server exited before readiness (${code})`)));
+      child.stderr.resume();
+    });
+  }
+  let cookie='', csrf='';
+  async function call(path,body,key) {
+    const response=await fetch(origin+path,{method:body?'POST':'GET',headers:{Cookie:cookie,...(body?{Origin:origin,'X-CSRF-Token':csrf,'Content-Type':'application/json'}:{}),...(key?{'Idempotency-Key':key}:{})},...(body?{body:JSON.stringify(body)}:{})});
+    const setCookie=response.headers.get('set-cookie');if(setCookie)cookie=setCookie.split(';')[0];
+    const data=await response.json();if(data.csrf)csrf=data.csrf;
+    return {status:response.status,data};
+  }
+  await start();
+  await call('/api/session');
+  assert.equal((await call('/api/register',{username:'process-user',displayName:'검증 사용자',password:randomBytes(24).toString('base64url')})).status,201);
+  const tripKey=randomUUID(),taskKey=randomUUID();
+  const created=await call('/api/trips',tripBody,tripKey);assert.equal(created.status,201);
+  const path=`/api/trips/${created.data.trip.id}/tasks`;
+  const createdTask=await call(path,taskBody,taskKey);assert.equal(createdTask.status,201);
+  await stop();await start();
+  assert.equal((await call('/api/session')).data.user.username,'process-user');
+  assert.equal((await call('/api/trips')).data.trips.length,1);
+  assert.equal((await call(path)).data.tasks[0].id,createdTask.data.task.id);
+  assert.equal((await call('/api/trips',tripBody,tripKey)).data.trip.id,created.data.trip.id);
+  assert.equal((await call(path,taskBody,taskKey)).data.task.id,createdTask.data.task.id);
+  assert.equal((await call(path)).data.tasks.length,1);
+});
+
+test('authentication attempts are bounded before expensive password work', async t => {
+  const f=await fixture(t); const a=f.client();await a.call('/api/session');
+  for(let attempt=0;attempt<20;attempt++) assert.equal((await a.call('/api/login',{method:'POST',body:{}})).status,400);
+  const limited=await a.call('/api/login',{method:'POST',body:{}});
+  assert.equal(limited.status,429);
+  assert.equal(limited.data.error.code,'RATE_LIMIT');
+});

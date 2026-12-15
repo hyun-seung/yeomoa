@@ -1,0 +1,19 @@
+FROM docker.io/library/maven:3.9.12-eclipse-temurin-25@sha256:4f82a03a7d6679281952d628131299b1be88d7030a49c6a2b7d2ba2642e44e3e AS build
+WORKDIR /work
+COPY backend/pom.xml backend/pom.xml
+COPY backend/src/main/java/dev/yeomoa/ backend/src/main/java/dev/yeomoa/
+COPY backend/src/main/resources/application.properties backend/src/main/resources/application.properties
+COPY backend/src/main/resources/db/migration/V1__initial.sql backend/src/main/resources/db/migration/V1__initial.sql
+COPY backend/src/main/resources/db/migration/V2__places.sql backend/src/main/resources/db/migration/V2__places.sql
+COPY backend/src/main/resources/db/migration/V3__itinerary.sql backend/src/main/resources/db/migration/V3__itinerary.sql
+COPY backend/src/main/resources/db/migration/V4__google_places.sql backend/src/main/resources/db/migration/V4__google_places.sql
+COPY public/index.html public/app.css public/app.js public/maps.js public/
+COPY assets/brand/yeomoa-icon.png assets/brand/yeomoa-icon.png
+RUN --mount=type=cache,target=/root/.m2 cd backend && mvn -B -ntp -Dmaven.test.skip=true package
+
+FROM docker.io/library/eclipse-temurin:25.0.2_10-jre-noble@sha256:a051234f864d7ab78bf0188c3c540ac06c711a3b566f00f246be37073cc99dce
+RUN groupadd --gid 10001 yeomoa && useradd --uid 10001 --gid 10001 --no-create-home yeomoa && mkdir /data && chown 10001:10001 /data && chmod 700 /data
+WORKDIR /app
+COPY --from=build /work/backend/target/yeomoa-0.1.0.jar /app/yeomoa.jar
+USER 10001:10001
+ENTRYPOINT ["java","-Xmx2g","-XX:MaxDirectMemorySize=256m","-Xlog:gc:file=/tmp/yeomoa-gc.log:time,level,tags:filecount=2,filesize=4m","-jar","/app/yeomoa.jar"]

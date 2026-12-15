@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#087F80">
+  <meta name="description" content="여행 준비부터 일정까지, 한곳에. 필요한 준비·예약·장소·일정에 집중한 화면 시안입니다.">
+  <title>Yeomoa · 여행 준비부터 일정까지 · 시안 v0.2</title>
+  <link rel="icon" href="../assets/brand/yeomoa-icon.png">
+  <link rel="stylesheet" href="app.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#content">본문으로 건너뛰기</a>
+  <div class="prototype-bar">
+    <span><strong>DESIGN PREVIEW 02</strong><span class="bar-detail"> · 가상 데이터 · 새로고침하면 초기화</span></span>
+    <button type="button" data-action="guide">달라진 점 <span aria-hidden="true">↗</span></button>
+  </div>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="wordmark" href="#trips" aria-label="Yeomoa · 내 여행"><span class="brand-symbol" aria-hidden="true">↗</span><span>Yeomoa<small>준비부터 일정까지, 한곳에</small></span></a>
+      <a class="all-trips" href="#trips"><span aria-hidden="true">←</span> 내 여행</a>
+      <div class="trip-label">지금 준비하는 여행</div>
+      <div id="sidebar-trip" class="sidebar-trip"></div>
+      <nav id="desktop-nav" aria-label="여행 메뉴"></nav>
+      <div class="sidebar-bottom">
+        <span class="sidebar-kicker">LESS PLANNING.<br>MORE TRAVEL.</span>
+        <p>흩어진 예약과 장소를 모아<br>떠날 준비를 더 간단하게.</p>
+      </div>
+    </aside>
+    <div class="workspace">
+      <header class="app-header">
+        <a class="mobile-brand" href="#trips" aria-label="Yeomoa · 내 여행"><span class="brand-symbol" aria-hidden="true">↗</span><span>Yeomoa</span></a>
+        <div id="breadcrumb" class="breadcrumb"></div>
+        <div class="header-actions">
+          <button class="icon-button" type="button" data-action="people" aria-label="동행자와 공유 범위 보기" title="동행자와 공유 범위"></button>
+        </div>
+      </header>
+      <main id="content" tabindex="-1"></main>
+      <footer class="screen-footer">여행 준비부터 일정까지, 한곳에.<span>가상 데이터로 보는 화면 시안</span></footer>
+    </div>
+  </div>
+  <nav id="mobile-nav" class="mobile-nav" aria-label="모바일 여행 메뉴"></nav>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <div class="dialog-top"><span class="eyebrow">TRAVEL, SIMPLIFIED.</span><button type="button" class="icon-button" data-action="close" aria-label="닫기">×</button></div>
+    <div id="dialog-content"></div>
+  </dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

@@ -1,0 +1,64 @@
+worker_processes 1;
+pid /tmp/nginx.pid;
+error_log /dev/stderr crit;
+events { worker_connections 2048; }
+http {
+    access_log off;
+    server_tokens off;
+    client_body_temp_path /tmp/body;
+    proxy_temp_path /tmp/proxy;
+    fastcgi_temp_path /tmp/fastcgi;
+    uwsgi_temp_path /tmp/uwsgi;
+    scgi_temp_path /tmp/scgi;
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    map $http_origin $local_origin {
+        default "denied";
+        "" "";
+        "https://__HOST__" "http://127.0.0.1:4181";
+    }
+    server {
+        listen 8080;
+        if ($http_host != "__HOST__") { return 403; }
+        if ($http_tailscale_user_login != "__LOGIN__") { return 403; }
+        if ($local_origin = "denied") { return 403; }
+        set $backend app:8080;
+        client_max_body_size 20000000;
+        proxy_http_version 1.1;
+        proxy_set_header Host 127.0.0.1:4181;
+        proxy_set_header Origin $local_origin;
+        proxy_set_header Connection "";
+        proxy_set_header Accept-Encoding "";
+        proxy_set_header Forwarded "";
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header X-Forwarded-Proto "";
+        proxy_set_header X-Forwarded-Host "";
+        proxy_set_header Tailscale-User-Login "";
+        proxy_set_header Tailscale-User-Name "";
+        proxy_set_header Tailscale-User-Profile-Pic "";
+        proxy_set_header Cookie "yeomoa_session=$cookie_yeomoa_session";
+        proxy_cookie_flags yeomoa_session secure httponly samesite=strict;
+        proxy_cookie_path / /yeomoa/api/;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 90s;
+        proxy_send_timeout 90s;
+        proxy_next_upstream off;
+        location ^~ /yeomoa/api/ {
+            rewrite ^/yeomoa(/api/.*)$ $1 break;
+            proxy_pass http://$backend;
+        }
+        location ~ ^/(index\.html|app\.js|maps\.js|app\.css|assets/brand/yeomoa-icon\.png)?$ {
+            sub_filter_once off;
+            sub_filter_types application/javascript text/javascript;
+            sub_filter '/api/' '/yeomoa/api/';
+            sub_filter 'LOCAL DEVELOPMENT' 'PRIVATE';
+            sub_filter '이 컴퓨터의 DB에 저장' 'Mac mini에 저장';
+            sub_filter '로컬 개발 버전입니다.' '비공개 서비스입니다.';
+            sub_filter '이 컴퓨터에서 사용할 계정으로 여행과 준비를 저장해요.' 'Yeomoa 계정으로 로그인해 여행과 준비를 이어가세요.';
+            sub_filter '로컬 개발 계정이에요.' 'Yeomoa 전용 계정이에요.';
+            sub_filter '다른 컴퓨터로 데이터가 동기화되지는 않아요. 동행자는 같은 서버에 접속할 수 있어야 해요.' '이 주소는 허용된 Tailscale 계정에서만 열 수 있어요.';
+            proxy_pass http://$backend;
+        }
+        location / { return 404; }
+    }
+}

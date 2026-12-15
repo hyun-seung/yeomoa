@@ -1,0 +1,137 @@
+# Spring/PostgreSQL 운영
+
+2026-12-14. 독립 검토를 통과한 이미지로 Mac mini의 별도 PostgreSQL과 원본 볼륨에 전환했다. 현재 원본 데이터는 이 환경에만 기록한다. 기존 Node 서버는 종료했고 SQLite 원본과 일관된 백업 사본을 보존했다.
+
+## 실제 앱 접속과 복구
+
+이 Mac에서 [Yeomoa](http://127.0.0.1:4174/)를 연다. 로그인 시 사용자 LaunchAgent `dev.yeomoa.tunnel`이 Tailscale 위에서 SSH로 Mac mini의 루프백 4181에 연결한다. 연결이 끊기면 재시도한다. `launchctl print gui/$(id -u)/dev.yeomoa.tunnel`로 확인한다. 이 에이전트가 없을 때만 `sh .local/yeomoa-connect.sh`로 수동 연결한다. PostgreSQL 호스트 포트는 열지 않는다.
+
+### 다른 기기에서 비공개로 연결하기
+
+Mac mini와 같은 계정으로 Tailscale에 연결하고 `https://<Mac mini의 전체 MagicDNS 이름>:8443/`을 연다. Yeomoa 계정으로 따로 로그인한다. 이 주소에서 만든 초대도 접속 제한을 받는다. Tailscale Funnel은 사용하지 않는다. 443의 기존 서비스는 별도로 유지한다.
+
+[Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)가 TLS를 처리한다. Mac mini의 `127.0.0.1:4185`에서만 수신하는 nginx가 Serve의 계정 헤더, Host와 Origin을 검사한다. 외부 Origin은 해당 HTTPS 주소만 루프백에 대응시키고 앱에서 세션·CSRF·권한을 다시 확인한다. 같은 호스트의 포트끼리는 브라우저 쿠키가 분리되지 않으므로 외부 화면의 API 경로와 Secure 쿠키 경로를 `/yeomoa/api/`로 한정했다. 경로는 별도 도메인 수준의 격리를 제공하지 않는다. 이 호스트의 다른 서비스도 신뢰할 수 있어야 한다.
+
+실제 배포 디렉터리의 비공개 `gateway.conf`는 [템플릿](../scripts/mac-mini/gateway.conf.in)의 호스트와 로그인 표시자를 채운 파일이다. `gateway-run.json`에는 고정 digest의 공식 nginx와 실행 인수가 있다. 애플리케이션 이미지는 유지하고 별도 ingress 프록시에서만 정적 응답의 API 경로와 로컬 안내를 바꾼다. 화면 변경 후에는 외부 JS와 실제 세션 호출을 함께 확인한다. 프록시는 DB 네트워크에 참여하지 않는다. `tailscale serve status`로 확인하고 외부 경로만 중지할 때는 `tailscale serve --https=8443 off`, 재개할 때는 `tailscale serve --bg --https=8443 http://127.0.0.1:4185`를 쓴다. 전체 설정을 초기화하지 않는다.
+
+### 재시작과 정기 백업
+
+앱·DB·프록시에 Docker [unless-stopped](https://docs.docker.com/engine/containers/start-containers-automatically/)를 적용했다. Mac mini 사용자 LaunchAgent `dev.yeomoa.maintenance`는 로그인 시와 매일 현지 시각 04시에 실행한다. Docker Desktop이 꺼져 있으면 실행하고 배포 파일 해시·프로젝트·이미지를 확인해 기존 DB와 앱을 시작한다. 점검을 위해 계속 멈춰 둘 때는 예약 작업도 중지한다. 전원 복구 후 사용자 로그인 전 구동을 보장하지 않는다.
+
+실제 배포 디렉터리에서 `docker compose --env-file compose.env -f compose.yaml -f restart.yaml start db app`으로 기존 컨테이너를 시작할 수 있다. 운영용 [재시작 설정](../scripts/mac-mini/restart.yaml)은 격리 시험용 기본 설정과 구분한다. [예약 작업](../scripts/mac-mini/maintenance.py)은 배포본과 같은 디렉터리에 있다. 재배포 시 `maintenance-config.json`의 프로젝트·소유자·이미지 ID·파일 해시를 새 검증본에 맞춰 관리한다.
+
+예약 작업은 04시부터 다음 날 04시 전까지 첫 성공한 통합 백업을 `daily/`에 기록한다. 로그인이 늦어도 해당 구간에 성공한 백업이 없으면 실행한다. 백업 동안 앱이 잠시 멈춘다. 원본과 덤프의 SHA-256, `pg_restore --list`의 필수 테이블 및 앱 응답을 확인한 뒤 날짜별 JSON에 사본 이름을 기록한다. `first-backup/`과 기존 사본을 자동 삭제하지 않는다. 같은 디스크의 백업이므로 장비 유실에는 대비할 수 없다. 여유 공간과 가장 최근 성공일을 확인한다.
+
+Mac mini에서 `launchctl print gui/$(id -u)/dev.yeomoa.maintenance`의 종료 코드와 배포 디렉터리의 `maintenance.json`, `daily/`의 날짜별 기록을 확인한다. 실패 원인을 해소한 뒤 `launchctl kickstart gui/$(id -u)/dev.yeomoa.maintenance`로 재시도한다. 같은 구간의 성공 기록이 있으면 앱을 멈추거나 백업을 중복 생성하지 않는다. 복구는 아래 절차에 따라 별도 대상으로 수행한다.
+
+아래 4180 빌드와 실행 예시는 격리 시험용이다. `npm start`는 이전 SQLite 서버를 실행하므로 실제 서비스 재접속에 사용하지 않는다.
+
+## 빌드와 실행
+
+Docker/Compose와 백업용 Python 3을 사용한다. 호스트 JDK를 바꾸지 않는다. 저장소 전체를 build context로 보내지 않고 실제 소스·UI·아이콘만 선택한다.
+
+```sh
+tar --format=ustar -cf - Dockerfile backend/pom.xml backend/src/main/java/dev/yeomoa/*.java backend/src/main/resources/application.properties backend/src/main/resources/db/migration/V1__initial.sql backend/src/main/resources/db/migration/V2__places.sql backend/src/main/resources/db/migration/V3__itinerary.sql public/index.html public/app.css public/app.js assets/brand/yeomoa-icon.png | docker build --platform linux/arm64 -t yeomoa-spring-candidate:local -
+```
+
+`umask 077`에서 `.local/spring-candidate/`를 만들고 새 무작위 DB 비밀을 `db-password`에 저장한다. 비밀과 다음 `compose.env`는 0600이며 Git 제외다. 파일 참조만 설정하고 비밀값을 명령 인자·로그에 넣지 않는다.
+
+```dotenv
+YEOMOA_PROJECT=yeomoa-spring-candidate
+YEOMOA_IMAGE=yeomoa-spring-candidate:local
+YEOMOA_PORT=4180
+YEOMOA_PASSWORD_FILE=./.local/spring-candidate/db-password
+```
+
+```sh
+docker compose --env-file .local/spring-candidate/compose.env up -d
+curl --fail --silent --output /dev/null http://127.0.0.1:4180/api/session
+docker compose --env-file .local/spring-candidate/compose.env stop -t 75 app
+docker compose --env-file .local/spring-candidate/compose.env start app
+```
+
+PG는 host port 없이 내부 네트워크에만 연결한다. 앱의 별도 bridge는 루프백 게시용이며 PG는 참여하지 않는다. 원본과 PGDATA는 고유 프로젝트의 서로 다른 volume이고 PG18 경로는 `/var/lib/postgresql/18/docker`다. 앱은 uid10001, 읽기 전용 이미지와 제한된 `/tmp`를 사용한다. `down`은 데이터를 보존한다. 필요한 volume에 `down -v`를 사용하지 않으며 다른 프로젝트·기존 SQLite 경로를 재사용하지 않는다.
+
+제한은 ADR 0006·Compose·application 설정을 따른다. PG/WAL·실제 파일·삭제 대기 파일·최소 15GiB 여유와 전체 백업 한 벌을 함께 계산한다. Docker VM의 실제 공간도 확인한다. 공간 부족은 507, 작업 admission 초과는 429다. 기존 백업을 자동 삭제해 공간을 확보하지 않는다.
+
+## export와 import
+
+먼저 합성 DB로 연습한다. exporter는 명시된 SQLite를 read-only/query-only read transaction으로 열고 WAL까지 일관되게 읽는다. `openDatabase()`·schema 변경·checkpoint·`immutable=1`을 사용하지 않는다. 새 비공개 출력만 허용한다. source가 바뀌거나 WAL/SHM을 읽기 전용으로 사용할 수 없으면 실패하므로 조율자가 준비한 일관된 snapshot을 사용한다. 실패한 export에는 완료 manifest를 만들지 않는다.
+
+```sh
+node scripts/export-legacy.mjs --source "$SYNTHETIC_SQLITE" --output "$NEW_PRIVATE_EXPORT"
+docker compose --env-file "$IMPORT_ENV" run --rm --no-deps -e YEOMOA_IMPORT_MANIFEST=/import/manifest.json -v "$NEW_PRIVATE_EXPORT:/import:ro" app
+```
+
+import는 웹 listener 없는 CLI이며 새 PG/파일 namespace, 0600 설정과 read-only export를 요구한다. 원본 Node DB를 mount하지 않는다. 같은 manifest의 중단 후 재실행은 알려진 원본을 검증하고 전체 row·완료 원장을 한 DB 트랜잭션으로 저장한다. 완료된 동일 import는 row·문자열·receipt·파일 검증 no-op다. 다른 manifest·기존 row·변경된 원본·예상 밖 객체는 거절하며 reset/merge 옵션은 없다. 미완료 import 대상은 웹 시작을 거절한다. 기존 ID·credential·역할·개인 범위·초대·버전·정밀 문자열·원본과 tombstone을 보존하고 **SQLite 세션은 다시 로그인**한다.
+
+## 함께 백업하고 새 대상으로 복구
+
+일정 관리 V3를 Mac mini에 배포했다. 운영 앱을 멈추고 기존 V2 DB와 첨부 원본을 백업한 뒤 무결성을 검증했다. 배포 전 설정과 백업은 운영 폴더의 `release-itinerary-*/before`와 `release-itinerary-*/pre-itinerary`에 보관한다. 새 이미지에는 `ItineraryService`, V1/V2/V3와 현재 `public/`이 포함된다. 기존 마이그레이션을 수정하지 않고 V3가 여행별 버전과 일정 테이블을 추가한다. 합성 테스트에서는 항상 고유 Compose project·비밀·포트·볼륨을 만들고 사용자 4174 포트를 사용하지 않는다.
+
+V3 백업 개수에는 `itinerary_versions`와 `itinerary_entries`(삭제 표식 포함)가 추가된다. 복구는 앱이 정지된 새 빈 DB/원본 볼륨에만 수행하고 원래 스키마의 모든 테이블 개수를 먼저 비교한다. V1/V2 백업에는 이 두 테이블이 없을 수 있으며 앱 시작의 Flyway가 기존 여행마다 버전 1과 빈 일정을 추가한다. V3 백업에서는 두 테이블의 실제 개수·수동 순서·날짜·멱등 응답을 복구 후 대조한다. 정기 archive 검사도 manifest에 있는 새 두 테이블의 TABLE DATA를 요구한다. 운영 백업 스크립트와 이미지 검증 설정을 함께 갱신하고 같은 날의 예약 작업을 재실행해 기존 성공 기록 재사용과 정상 종료를 확인했다.
+
+일정 개발자의 격리 자체 검사는 Spring 81개(기존 73개와 일정 8개)와 Node 25개를 통과했다. PostgreSQL 18.7의 새 네트워크·무작위 비밀을 사용했고 기존 합성 파일/이관 fixture는 읽기 전용으로 재사용했다. 정상 commit 뒤 응답 유실, 같은 키 동시 재생, 오래된 이동/순서, 현재 권한·다른 여행 경계, 엄격한 날짜/zone/DST/소요 시간과 16KiB 안의 대량 순서를 확인했다. 새 V1/V2/V3 합성 백업의 빈 대상 복구·재시작·새 일정 작성과 정기 archive 검사도 별도로 수행했다. 390×844/1440×1000 실제 브라우저의 일정·충돌·재시도·삭제·예약 상세·기존 Node 호환성 관측은 합성 자료에 한한다. 별도 검토에서 IT01–IT07을 통과했다. 배포 후 기존 DB와 원본 볼륨 유지, 기존 여행·장소·예약·첨부 건수 보존, 로컬 및 Tailscale HTTPS의 JS와 일정 기능 활성화를 확인했다. 실기기 테스트, 운영 계정으로 일정 작성, 운영 DB 복원 및 부하 시험은 하지 않았다.
+
+공동 장소 배포 때 앱을 멈추고 PostgreSQL과 첨부 원본을 함께 백업했다. 덤프와 원본을 검증한 뒤 기존 DB와 파일 볼륨을 유지하고 앱 이미지를 교체해 Flyway `V2__places.sql`을 적용했다. V1은 그대로 유지한다. 배포 전 설정과 백업은 실제 배포 폴더의 `release-places-*/before`, `release-places-*/pre-places`에 보관한다. 새 쓰기가 있으면 이전 백업으로 덮어쓰지 않는다.
+
+배포 뒤 기존 여행·예약·첨부 등의 건수가 줄지 않았고, 재시작 정책과 정기 백업 스크립트·이미지 검증 설정을 확인했다. 같은 날짜에 예약 작업을 다시 실행해 성공 기록을 재사용했다. 두 접속 주소에서 배포한 JS와 익명 세션의 장소 기능 활성화를 확인했다. 장소 생성과 수정·삭제, V1 및 V2 백업 복구 검사는 격리 환경에서 수행했다.
+
+새 백업 manifest의 `counts.places`는 활성·삭제 표식을 포함한 실제 전체 행 수다. 복구 시 덤프의 실제 개수와 일치해야 한다. 장소 테이블이 없는 V2 이전 백업은 기존 테이블 개수를 먼저 검증하고 새 앱 시작 때 Flyway가 빈 장소 테이블을 추가한다. 예전 manifest에 `places`가 없다는 이유로 이미 존재하는 장소 테이블의 검증을 생략하지 않는다. 정기 백업의 archive 검사도 `counts.places`가 있으면 places TABLE DATA를 요구한다.
+
+스크립트는 명시한 프로젝트의 label·파일 소유 marker·0600 설정과 경로를 확인한다. symlink·기존 백업 덮어쓰기를 거절한다. 앱만 최대 75초 grace로 멈추고 PG는 유지한다. 다른 writer가 volume을 사용하지 않는지 확인한 뒤 PG dump·원본·개수/hash manifest를 만들고 `complete`를 마지막에 force한다. 원래 실행 중인 source 앱은 실패 때도 다시 시작한다.
+
+```sh
+sh scripts/backup.sh backup --project "$OWNED_PROJECT" --env-file "$CANDIDATE_ENV" --directory "$NEW_PRIVATE_BACKUP"
+docker compose --env-file "$RESTORE_ENV" up -d db
+docker compose --env-file "$RESTORE_ENV" create app
+sh scripts/backup.sh restore --project "$RESTORE_PROJECT" --env-file "$RESTORE_ENV" --directory "$COMPLETE_PRIVATE_BACKUP"
+```
+
+복구 대상은 새 고유 프로젝트·빈 DB·빈 파일 volume이다. 임시 검증 앱에는 별도 루프백 시험 포트를 쓴다. 저장소 루트 밖에서 실행하면 `--compose "$COMPOSE_FILE"`도 명시한다. dump/hash/개수를 확인하고 원본을 배치·동기화한 뒤 앱을 시작한다. 초기화 권한은 이 새 volume 내부에만 사용한다. 이후 실제 HTTP login·전체/range byte·생성/업로드/삭제 재생·권한·tombstone과 재시작을 확인한다. 시작 감사가 실패하면 서비스하지 않는다. byte를 hash 값으로 ‘복구’하거나 degraded를 자동 해제하지 않는다.
+
+합성 후보에서 실제로 이 절차를 실행했다. 1,000 계정·500 예약·첨부 20행(활성 원본 16개)을 함께 백업하고 새 빈 대상으로 복구해 개수·전체/range hash·로그인·재생·tombstone·재시작을 대조했다. 별도 원본 Node fixture는 4계정·3준비·1예약·첨부 5행·초대 3개·receipt 16개를 실제 exporter로 옮겼으며, JVM을 승격 도중 즉시 종료한 뒤 동일 manifest 재실행·전체 16개 HTTP 재생·4개 기존 비밀번호를 확인했다. 다른 manifest/외부 원본은 거절했다. 같은 길이 손상을 flush한 별도 복구 대상은 시작 감사에서 종료했고, 정확한 원본 복원 뒤 fenced 재시작에 성공했다.
+
+## 실행 검증과 성능
+
+Spring 검사는 전용 `yeomoa_test` PG와 명시된 합성 fixture를 요구한다. JDBC URL/namespace를 확인하고 사용자 DB에는 연결하지 않는다. 고정 Maven/JDK 컨테이너를 시험 PG 네트워크에 연결해 `mvn -B -ntp verify`를 실행한다. fixture producer·벡터·실행 산출물과 세션 manifest는 비공개로 전달한다. 테스트 다운로드 egress는 폐기용 빌드 컨테이너에만 붙인다.
+
+장소 개발본의 자체 검사에서는 새 무작위 비밀·고유 네트워크의 PG 18.7과 JDK25/Maven으로 73개 검사(기존 66개와 장소 7개)를 통과했다. 신규 검사는 경계·권한·현재 접근 재검사·동시 생성/CAS·receipt 충돌·정상 commit 응답 유실·삭제 재생·V1→V2 보존을 포함한다. `node --check public/app.js`와 기존 Node 회귀 25개도 별도로 확인한다. 이 테스트 수는 독립 검토나 새 부하 시험 완료를 뜻하지 않는다.
+
+합성 장소 3행(활성 2, 삭제 1)을 현재 백업 스크립트로 새 디렉터리에 저장하고 새 빈 대상에 복구해 개수·동일 생성 키 재생·실제 앱 재시작을 확인했다. 작업 전 V1 소스 이미지와 이전 백업 스크립트로 별도 생성한 합성 백업도 새 V2 앱에 복구해 기존 여행/준비 보존, 빈 장소 테이블과 새 장소 생성을 확인했다. 390×844와 1440×1000 개발자 브라우저 확인은 합성 데이터에 한하며 실기기·운영 gateway·Mac mini·운영 백업에는 접근하지 않았다.
+
+`AttachmentOwnershipTest`는 PostgreSQL 없이 작은 실제 파일과 시험용 트랜잭션 경계로 실행한다(`mvn -Dtest=AttachmentOwnershipTest test`). 파일 열기 뒤 callback 실패·작업 완료 시 기한 만료·commit 직전 기한 만료·commit 실패에서 channel이 닫히는지, 성공한 경우에는 열린 channel을 호출자에게 전달하는지 확인한다. 이 보완의 자체 검사와 별도 독립 검토를 구분하며, 이전 57개 검사·배포 이미지의 증거를 보완된 소스의 실행 결과로 바꾸지 않는다.
+
+파일 취득 단계는 별도 JVM과 1바이트 파일로 검사해 Spring/HTTP 연결 정리가 descriptor 수에 섞이지 않게 한다. 초기 건강 검사 뒤 degraded 전환, 크기 불일치, 최종 건강 검사 Error에서 반환하지 못한 descriptor가 남지 않는지와 성공·호출자 close 제어를 확인한다. 이전 소유권 5개와 합쳐 9개 검사다. 수정 전 두 예외 경로에서 descriptor +1을 감지했고, 취득 보완 후 9개를 통과했다.
+
+취득 보완 소스는 새 격리 PostgreSQL에서 기존 HTTP 19개·저장소/복구 38개·소유권 9개, 총 **66개 검사**와 패키징을 통과했다. 최종 독립 재검토에서 1바이트 파일을 이용한 추가 7개 검사와 실행 패키지를 확인하고 MG01–MG08, CF01–CF02를 통과했다.
+
+앞선 트랜잭션 소유권 보완 시점에는 로컬의 새 격리 PostgreSQL에서 기존 57개와 소유권 5개를 합친 **62개 검사** 및 패키징을 통과했다. 수정 전 소유권 검사는 작업 완료·commit 직전·commit 실패의 세 경로에서 누락을 잡았다. 시험 DB와 네트워크는 검사 후 제거했다.
+
+개발자 자체 검사는 로컬과 실제 Mac mini의 **52개 real-PG 검사**다. 계정·회전·CSRF/Origin·정밀 문자열·현재 권한·CAS·raw fingerprint·재생·실제 Node export/import와 네 형식 byte를 다룬다. GET/HEAD 열기 전후 DELETE·멤버 제거·nonkey 역할 변경·세션 삭제/실제 logout·rotation, PG blocking PID와 held hash의 연결 반환, 동일 길이 손상·작은 range·재생·HEAD degraded, permit·hash 예산·EOF·I/O·원본 이름 충돌·시작 감사를 검사한다. 실제 PG commit 뒤 응답 확인을 잃는 시험 전용 transaction 경계 장애도 주입해 저장된 receipt/원본의 동일 key 재생과 중복 방지를 확인한다. 이는 네트워크 패킷 손실 실험과 구분한다. 실제 20MB/chunked 초과·PNG decoded bound·수신 중 권한 변경도 포함한다. 별도 불완전 HTTP 요청은 약 60초 뒤 JSON `UPLOAD_TIMEOUT` 408과 미저장을 확인했다.
+
+actor 600·익명 600·세션 60·인증 20과 인증 worker 4개는 실제 HTTP 경계 검사다. coarse IP 120,000은 시험 전용 counter를 119,999까지 준비한 뒤 실제 다른 loopback peer와 위조 전달 헤더의 마지막 HTTP 요청으로 확인했다. 120,000개의 HTTP 트래픽을 발생시켰다고 계산하지 않는다.
+
+최종 보완 소스는 PNG decoded-byte 계산의 선행 상한 검사·행/pass 완료와 JSON 비차단 절대 기한을 포함한다. 로컬 및 별도 Mac mini 합성 후보에서 real-PG 검사 **57개**를 통과했다. 정상·빈/손상 JSON·chunked 크기 초과·연결 중단·입력 뒤 현재 역할·admission 1회·commit 직전 rollback·작은 PNG 경계/정상 제어를 확인했다. 새 후보의 실제 기본 70초는 작은 입력이 계속되는 단일 요청에서 약 **70.17초** 뒤 `REQUEST_TIMEOUT` 408로 종료됐고, 이후 남은 본문 전송 시도에도 여행/receipt가 생기지 않았다. Servlet timeout은 요청 스레드의 blocking read를 취소하는 용도로 사용하지 않는다. 입력 대기는 비차단 callback이며 완료/오류/중단 시 container cycle을 정리한다. DB·파일·소켓의 모든 OS 작업에 엄격한 실시간 취소를 보장하는 것은 아니며, commit 진행 뒤 결과가 불명확하면 동일 key로 조회/재시도한다. 기존 52개·이관/복구·파일 부하 수치는 앞선 소스의 보존된 증거다.
+
+명시적 opt-in `ApiIntegrationTest.Load`는 100여행/1,000멤버, 여행별 공동 준비20·개인 준비10·예약5와 실제 세션을 준비한다. timing 전에 현재 버전을 조회한다. 25% 목록(1회), 35% 홈(3회), 20% 예약 목록(4회), 15% 상세(5회), 5% 독립 task 편집(4회), 평균 3.05 호출이다. viewer 편집 slot과 paired editor의 목록 slot을 교환해 비율과 권한을 지킨다. 60초 ramp·120초 steady·완료 뒤 think 10초다. 고정 복사한 jar/class로 MacBook Java 컨테이너가 strict SSH 루프백 전달을 통해 Mac mini를 호출했다. 임시 JDK 도구는 candidate PID/network 안의 local JMX로 풀/JVM을 측정하며 host JMX를 게시하지 않는다.
+
+최종 측정은 **304.42 RPS, 전체 P50 11.84ms / P95 21.73ms / P99 29.99ms**, steady 36,530회 중 timeout 9회(약 **0.0246%**)였다. timeout과 모든 429/401/403/409/5xx는 예상 밖 오류에 포함하며 원래 P95 ≤ 1초·오류 < 1%를 유지했다. 앞선 불완전 실행도 보관하고 최종 성공 실행과 구분한다. 별도 파일 시나리오는 20MB×2 업로드 약 24.3MB/s, 8 전체/range 다운로드 140MB 약 49.9MB/s, byte 불일치/예상 밖 오류 0이었다. 의도된 세 번째 수신·아홉 번째 콘텐츠 요청은 429였다. 다운로드에는 연결 해제를 관측하기 위한 4초 hold를 따로 기록했다.
+
+위 수치는 보완 전 후보의 이력이다. 비차단 입력 보완 뒤 새 고유 Mac mini 후보(별도 루프백 4182)에서 같은 1,000세션·60초 ramp·120초 steady 탐색 시나리오를 재실행했다. 결과는 **302.07 RPS, P50 75.54ms / P95 106.09ms / P99 251.33ms**, steady 36,248회 중 HTTP 200이 36,244회, timeout 4회(약 **0.0110%**)였다. 모든 timeout을 오류와 latency 표본에 포함해 원래 기준을 통과했다. 이 실행 중에는 소수의 별도 정상 UI 확인 요청도 같은 후보에 있었으며, 다른 서버/앱과 보완 전 후보는 계속 실행 중이었다. 이관·전체 백업/복구·별도 파일 부하는 변경 영향이 없는 기존 증거를 보존하며 수정 소스에서 새로 실행한 것처럼 계산하지 않는다. 새 후보의 390×844 첨부 화면, 1440×1000 실제 PDF painting, 가입·여행/예약 저장·PNG/PDF 업로드·다운로드 시작·삭제 확인도 별도 관측했다.
+
+약 6초 간격 container 관측 최대는 앱 CPU 44.66%/209.3MiB, PG 25.72%/122.6MiB, generator 53.47%/146MiB였다(CPU 100%는 한 core). JVM heap 최대 약 49.6MiB, GC 누계 증분 1,405ms/약197초, 기록된 최대 pause 8.392ms였다. Hikari는 최대 16개 연결과 순간 대기 24개를 관측했고, PG 표본에서 idle-in-transaction·blocked는 0이었다. SSH 전달 프로세스 최대 5.2%/5,136KiB, 저부하 30회 경로 baseline P95 13.33ms를 함께 기록했다. 이 baseline에는 앱과 네트워크가 함께 들어가므로 순수 전달 비용으로 빼지 않는다. 대상 host 여유 공간은 최종 확인 약 82GiB였고, 전체 VM/다른 앱의 장기 용량 보장은 아니다.
+
+이 수치는 해당 합성 데이터·장비·경로·예열·자원 제한에서의 관측이다. 공개 인터넷·가용성·전체 데이터 크기·모든 브라우저·off-machine/암호화 백업 성공을 의미하지 않는다. PDF의 실제 painting과 390×844/1440×1000 화면, 업로드/불확실 재시도/충돌/삭제/세션 만료 관측은 자동 검사와 구분한다. 기존 Node 25개와 독립 예약 검사의 이력, 설계 검토, 새 개발자 검증, 최종 독립 기능 검토를 서로 대체하지 않는다.
+
+## cutover와 롤백
+
+실제 전환 시 Node 서버를 정상 종료하고 최신 SQLite 사본의 무결성과 외래 키를 확인했다. 새 프로젝트에서 웹 서버를 시작하기 전에 동일 이관본을 두 번 처리해 저장 내용과 원본 파일을 대조했다. 기존 세션은 이관하지 않았다. 최초 통합 백업을 검증한 뒤 Spring을 시작하고 실제 화면을 열었다. 새 쓰기가 생긴 뒤에는 데이터를 대조하고 별도로 복구한다. 과거 SQLite로 자동 복귀하지 않는다.
+## 비공개 Google 지도 V4 · 2026-12-15
+
+[Google Maps 활성화 조건과 제한](api/google-maps.md)을 따른다. 기존 빌드/Compose 예제는 모든 지도 환경값을 생략해도 동작하며 V4와 maps.js를 포함한다. 운영 서버는 원래의 비공개 접근 조건을 유지하고 게이트웨이의 정적 허용 목록에 maps.js만 추가했다. pg_dump 기반 기존 백업은 선택 Place ID 열을 포함하고 V1/V2/V3 복원 후 V4까지 전진한다. API·첨부 응답의 보안 헤더는 지도 활성화와 무관하게 기존 정책을 유지한다.
+
+
+독립 검토에서 SDK 모듈 경계와 실패 처리 문제를 발견했다. 수정본 289ca438은 독립 재검토 GM01–GM06을 통과했다. Node 35개와 수정 후 격리 Spring/PostgreSQL 설정 검사를 실행했다. 기존 Spring 84개는 수정 전 동일 백엔드 결과다. 운영 앱을 정지하고 release-maps-289ca438/pre-maps에 V3 덤프와 첨부 원본을 백업했다. 원본과 덤프 해시, pg_restore 목록을 확인한 후 기존 DB와 볼륨에 V4를 적용했다. 앱과 DB의 재시작 설정, 백업 작업의 파일 해시와 이미지 식별자도 확인했다. 변경 전 설정은 같은 배포 폴더의 before에 있다. 복원은 기존 운영 볼륨을 덮어쓰지 않고 빈 대상에서 먼저 검증한다.
+
+두 접속 경로에서 앱 및 지도 파일이 배포본과 일치하며 게이트웨이의 API 경로 치환을 확인했다. 비로그인 지도 설정 요청에는 401을 반환한다. 키는 비공개 운영 환경에만 설정하고 Compose 구성 출력이나 컨테이너 환경을 공유하지 않는다. 두 공개 문서는 앱과 분리된 정적 사이트에서 제공한다.

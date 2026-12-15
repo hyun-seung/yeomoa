@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#173e34">
+  <meta name="description" content="여행·준비 체크리스트, 예약별 이미지·PDF, 공동 장소와 하루 일정을 관리합니다.">
+  <title>Yeomoa · 여행 준비부터 일정까지</title>
+  <link rel="icon" href="/assets/brand/yeomoa-icon.png">
+  <link rel="stylesheet" href="app.css">
+  <!--maps-script-->
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#content">본문으로 건너뛰기</a>
+  <div class="prototype-bar">
+    <span><strong>Yeomoa</strong><span class="bar-detail"> · 여행·준비·예약·장소 · 연결된 서버에 저장</span></span>
+    <span id="feature-summary">온라인 연결 필요</span>
+  </div>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="wordmark" href="#trips" aria-label="Yeomoa · 내 여행"><span class="brand-symbol" aria-hidden="true">↗</span><span>Yeomoa<small>준비부터 일정까지, 한곳에</small></span></a>
+      <a class="all-trips" href="#trips"><span aria-hidden="true">←</span> 내 여행</a>
+      <div class="trip-label">지금 준비하는 여행</div>
+      <div id="sidebar-trip" class="sidebar-trip"></div>
+      <nav id="desktop-nav" aria-label="여행 메뉴"></nav>
+      <div class="sidebar-bottom">
+        <span class="sidebar-kicker">LESS PLANNING.<br>MORE TRAVEL.</span>
+        <p>흩어진 예약과 장소를 모아<br>떠날 준비를 더 간단하게.</p>
+      </div>
+    </aside>
+    <div class="workspace">
+      <header class="app-header">
+        <a class="mobile-brand" href="#trips" aria-label="Yeomoa · 내 여행"><span class="brand-symbol" aria-hidden="true">↗</span><span>Yeomoa</span></a>
+        <div id="breadcrumb" class="breadcrumb"></div>
+        <div class="header-actions">
+          <button class="icon-button" type="button" data-action="people" hidden>동행</button>
+          <button class="text-link" type="button" data-action="logout" hidden>로그아웃</button>
+        </div>
+      </header>
+      <main id="content" tabindex="-1" aria-live="polite"><p role="status">화면을 불러오는 중이에요.</p></main>
+      <footer class="screen-footer">
+        <a class="text-link" href="https://yeomoa-policy.gladbug33.chatgpt.site/" target="_blank" rel="noopener noreferrer">이용약관</a>
+        <a class="text-link" href="https://yeomoa-policy.gladbug33.chatgpt.site/privacy/" target="_blank" rel="noopener noreferrer">개인정보 처리방침</a>
+        <span>온라인 연결 필요</span>
+      </footer>
+    </div>
+  </div>
+  <nav id="mobile-nav" class="mobile-nav" aria-label="모바일 여행 메뉴"></nav>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <div class="dialog-top"><span class="eyebrow">TRAVEL, SIMPLIFIED.</span><button type="button" class="icon-button" data-action="close" aria-label="닫기">×</button></div>
+    <div id="dialog-content"></div>
+  </dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
