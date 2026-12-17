@@ -1,8 +1,8 @@
 # 첫 기능의 실제 데이터·API 계약
 
-## Spring V6 동행 권한 (로컬 개발)
+## Spring V6 동행 권한
 
-비공개 운영 릴리스는 V5 `2baa466`이며 이 절은 로컬 V6 계약이다. 세션 응답의 `features.memberRoles === true`일 때만 동행 권한 변경을 표시한다. 이전 Node·Spring의 초대 생성/직접 수락과 V5 대기 초대 관리는 기존 기능 플래그를 따른다.
+2026-12-18 비공개 서버에 V6 `e305f09`를 배포했다. 세션 응답의 `features.memberRoles === true`일 때만 동행 권한 변경을 표시한다. 이전 Node·Spring의 초대 생성/직접 수락과 V5 대기 초대 관리는 기존 기능 플래그를 따른다.
 
 - `GET /api/trips/:trip/members`: 기존 멤버의 `id,displayName,role`; 현재 관리자에게만 멤버십 `version`을 추가한다. 담당 지정의 의미와 개인 정보 접근 범위는 바뀌지 않는다.
 - `PUT /api/trips/:trip/members/:user`: `{role:"editor"|"viewer",version:<현재 멤버십 버전>}`와 `Idempotency-Key`가 필요하다. 응답은 `{member:{id,displayName,role,version}}`이며 `Cache-Control: no-store`다.
