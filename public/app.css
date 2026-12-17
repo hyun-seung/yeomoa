@@ -528,3 +528,13 @@ input,select {width: 100%; min-width: 0; border: 1px solid #cdd8c3; border-radiu
 .invitation-confirm {flex:1 1 100%;padding:.75rem;background:#fff4ed;border:1px solid #d5a689;border-radius:12px;}
 .invitation-confirm p {margin-top:0;}
 .invitation-status {font-size:.85rem;line-height:1.6;}
+.member-roles {margin:1rem 0;border-block:1px solid var(--line, #d8ddd4);padding:1rem 0;}
+.member-role-rows {list-style:none;padding:0;margin:0;}
+.member-role-rows > li {padding:1rem 0;border-bottom:1px solid var(--line, #d8ddd4);}
+.member-role-rows > li > div:first-child {display:grid;gap:.35rem;}
+.member-role-edit {display:flex;align-items:end;gap:.7rem;margin-top:.7rem;flex-wrap:wrap;}
+.member-role-edit label {flex:1;min-width:9rem;}
+.member-role-edit button {min-height:44px;}
+.member-role-confirm {margin-top:.8rem;padding:.8rem;background:var(--paper, #f4f4ed);border-radius:12px;}
+.member-role-confirm p {margin:.6rem 0;}
+.member-role-status {font-size:.9rem;overflow-wrap:anywhere;}

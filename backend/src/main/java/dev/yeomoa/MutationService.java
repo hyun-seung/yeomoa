@@ -58,6 +58,8 @@ public class MutationService {
         authorizeResource(actor,type,id,method);
         String text=(String)p.get("response_text");
         if(type.equals("invitation"))text=trips.replayInvitation(actor,text);
+        if(type.equals("member-role"))text=trips.replayMemberRole(id,actor,text);
+        if(type.equals("membership"))text=json(Input.map("tripId",id,"role",trips.member(id,actor,"read",true)));
         return new Reply(((Number)p.get("status")).intValue(),text,type,id,true);
     }
     void authorizeResource(String actor,String type,String id,String method) {
@@ -69,7 +71,7 @@ public class MutationService {
                 trips.member((String)row.get("trip_id"),actor,"write",true);
                 if(Boolean.TRUE.equals(row.get("deleted")) && !method.equals("DELETE"))throw DomainFailure.notFound();
             }
-            case "invitation", "invitation-revocation" -> trips.member(id,actor,"admin",true);
+            case "invitation", "invitation-revocation", "member-role" -> trips.member(id,actor,"admin",true);
             case "trip", "membership" -> trips.member(id,actor,type.equals("membership") ? "read" : "write",true);
             case "task" -> {
                 Map<String,Object> row=Sql.one(db,"SELECT trip_id,creator_id,scope FROM tasks WHERE id=?",id);

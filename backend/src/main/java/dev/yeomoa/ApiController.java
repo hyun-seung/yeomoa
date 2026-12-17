@@ -81,7 +81,7 @@ public class ApiController implements org.springframework.boot.webmvc.error.Erro
             });send(response,200,result);return;
         }
         // Route access precedes bounded input and is checked again after it in the mutation transaction.
-        trips.member(trip,actor,"invitations".equals(collection)?"admin":"write",false);
+        trips.member(trip,actor,List.of("invitations","members").contains(collection==null?"":collection)?"admin":"write",false);
         if("tasks".equals(collection) && id!=null)tasks.get(trip,id,actor,"write",true,false);
         Object raw=body(request);String key=request.getHeader("Idempotency-Key");MutationService.Reply result;
         if(collection==null && method.equals("PUT")) {
@@ -93,6 +93,8 @@ public class ApiController implements org.springframework.boot.webmvc.error.Erro
             });
         } else if("tasks".equals(collection) && method.equals("DELETE") && id!=null) {
             result=mutations.mutate(session,key,method,path,raw,()->tasks.authorize(trip,id,actor,null),()->tasks.delete(trip,id,actor,raw));
+        } else if("members".equals(collection) && id!=null && method.equals("PUT")) {
+            result=mutations.mutate(session,key,method,path,raw,()->trips.managedMember(trip,actor,id),()->trips.changeMemberRole(trip,actor,id,raw));
         } else if("invitations".equals(collection) && id==null && method.equals("POST")) {
             result=mutations.mutate(session,key,method,path,raw,()->trips.member(trip,actor,"admin",true),()->trips.invite(trip,actor,raw,auth));
         } else if("invitations".equals(collection) && id!=null && method.equals("DELETE")) {
@@ -102,7 +104,7 @@ public class ApiController implements org.springframework.boot.webmvc.error.Erro
     <T> T read(AuthenticationService.Session session,java.util.function.Supplier<T> action) {return mutations.transaction(()->{auth.current(session,true,false);return action.get();});}
     Map<String,Object> sessionBody(AuthenticationService.Login result) {
         Map<String,Object> body=new LinkedHashMap<>(result.body());
-        body.put("features",Map.of("places",true,"itinerary",true,"maps",true,"invitationManagement",true));return body;
+        body.put("features",Map.of("places",true,"itinerary",true,"maps",true,"invitationManagement",true,"memberRoles",true));return body;
     }
     void itinerary(HttpServletRequest request,HttpServletResponse response,AuthenticationService.Session session,String path,String method,Matcher match) throws IOException {
         String trip=match.group(1),id=match.group(2),actor=session.userId();

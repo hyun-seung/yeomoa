@@ -145,6 +145,10 @@ public class LegacyImport {
                 default->{where="id=?";ids=new Object[]{row.get("id")};}
             }
             Map<String,Object> actual=Sql.one(db,"SELECT * FROM "+table+" WHERE "+where,ids);
+            if(table.equals("memberships") && actual!=null) {
+                if(((Number)actual.get("version")).longValue()!=1)throw new IOException("Imported membership default diverged");
+                actual.remove("version");
+            }
             if(table.equals("invitations") && actual!=null) {
                 if(!(actual.get("id") instanceof String) || ((Number)actual.get("version")).longValue()!=1 || actual.get("revoked_at")!=null)throw new IOException("Imported invitation defaults diverged");
                 actual.remove("id");actual.remove("version");actual.remove("revoked_at");

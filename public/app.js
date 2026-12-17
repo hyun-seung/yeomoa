@@ -49,6 +49,9 @@ let disposeMap;
 let invitationDialog;
 let invitationExpiryTimer;
 const pendingInvitationRevocations = new Map();
+let memberDialog;
+let permissionSequence=0;
+const pendingMemberRoles=new Map();
 function closeMap() {disposeMap?.();disposeMap=null;}
 
 function currentRoute() {
@@ -66,6 +69,7 @@ const heading = (kicker, title, description, action='') => `<div class="page-hea
 const empty = (title, description, action='') => `<div class="empty"><span class="empty-symbol">${icon('plane')}</span><h2>${esc(title)}</h2><p>${esc(description)}</p>${action}</div>`;
 
 async function api(path, {method='GET', body, key} = {}) {
+  const identity=identityId, view=loadId;
   let response;
   try {
     response = await fetch(path, {method, credentials:'same-origin', cache:'no-store', headers:{
@@ -77,7 +81,12 @@ async function api(path, {method='GET', body, key} = {}) {
   let data;
   try { data = await response.json(); }
   catch { throw Object.assign(new Error('응답을 확인하지 못했어요. 같은 입력으로 다시 시도해 주세요.'), {code:'NETWORK'}); }
-  if (!response.ok) throw Object.assign(new Error(data.error?.message || '요청에 실패했어요.'), {code:data.error?.code, status:response.status});
+  if (!response.ok) {
+    if (identity===identityId && view===loadId && (method!=='GET' || path!==`/api/trips/${state.trip?.id}`)) {
+      handlePermissionDenial(path,data.error?.code);
+    }
+    throw Object.assign(new Error(data.error?.message || '요청에 실패했어요.'), {code:data.error?.code, status:response.status});
+  }
   return data;
 }
 
@@ -100,6 +109,9 @@ function clearIdentity() {
   Object.assign(state, {user:null, trip:null, trips:[], tasks:[], members:[],places:[],placesEnabled:false,itineraryEnabled:false,itinerary:null,mapsEnabled:false,reservations:[],reservation:null,attachments:[]});
   intents.clear();
   pendingInvitationRevocations.clear();
+  pendingMemberRoles.clear();
+  memberDialog=null;permissionSequence++;
+  state.memberRolesEnabled=false;
   state.invitationManagementEnabled=false;
   pendingPlaceWrites.clear(); placeFilter='all'; placeSearch=''; placesTrip=null;
   pendingItineraryWrites.clear();selectedDay='';routeMode='auto';itineraryTrip=null;
@@ -514,7 +526,7 @@ function renderQueue() {
   const container=document.querySelector('#upload-queue');
   if (!container) return;
   const focused=container.contains(document.activeElement) ? {...document.activeElement.dataset} : null;
-  container.innerHTML=queue().map(entry => `<li><div class="file-description"><strong>${esc(entry.name)}</strong><small>${fileSize(entry.size)} · ${esc(entry.message)}</small>${['uploading','saving'].includes(entry.status) ? `<progress max="100" value="${entry.progress}" aria-label="${esc(entry.name)} 전송 ${entry.progress}%"></progress>` : ''}</div><div class="file-actions">${['queued','uploading','saving'].includes(entry.status) ? `<button type="button" class="secondary" data-action="cancel-upload" data-key="${entry.key}">전송 취소</button>` : ['failed','uncertain','cancelled'].includes(entry.status) ? `<button type="button" class="secondary" data-action="retry-upload" data-key="${entry.key}">${entry.file ? '다시 시도' : '같은 파일 선택'}</button>` : ''}</div></li>`).join('');
+  container.innerHTML=queue().map(entry => `<li><div class="file-description"><strong>${esc(entry.name)}</strong><small>${fileSize(entry.size)} · ${esc(entry.message)}</small>${['uploading','saving'].includes(entry.status) ? `<progress max="100" value="${entry.progress}" aria-label="${esc(entry.name)} 전송 ${entry.progress}%"></progress>` : ''}</div><div class="file-actions">${['queued','uploading','saving'].includes(entry.status) ? `<button type="button" class="secondary" data-action="cancel-upload" data-key="${entry.key}">전송 취소</button>` : canWrite() && ['failed','uncertain','cancelled'].includes(entry.status) ? `<button type="button" class="secondary" data-action="retry-upload" data-key="${entry.key}">${entry.file ? '다시 시도' : '같은 파일 선택'}</button>` : ''}</div></li>`).join('');
   if (focused) Array.from(container.querySelectorAll('button')).find(element => element.dataset.key===focused.key)?.focus({preventScroll:true});
 }
 function browserFileError(file) {
@@ -581,6 +593,7 @@ async function runQueue() {
       else if (!data) { entry.status='uncertain'; entry.message='응답을 확인하지 못했어요. 같은 키로 다시 시도해 주세요.'; }
       else {
         entry.status='failed'; entry.message=data.error?.message || '업로드에 실패했어요.';
+        handlePermissionDenial(path,data.error?.code);
         if (data.error?.code==='AUTH_EXPIRED') { expired({code:'AUTH_EXPIRED'}); resolve(); return; }
       }
       rememberQueue(context); renderQueue(); resolve();
@@ -614,6 +627,7 @@ function deleteFile(id) {
   showDialog('첨부자료를 삭제할까요?',`<p>${esc(file.name)}의 저장된 원본이 삭제돼요. 다른 동행자도 다시 열 수 없어요.</p><form id="file-delete-form" data-trip-id="${state.trip.id}" data-reservation-id="${state.reservation.id}" data-file-id="${id}" data-version="${file.version}">${formEnd('삭제 확정')}</form>`);
 }
 async function confirmFileDelete(form) {
+  if (!canWrite() || state.trip.id!==form.dataset.tripId || state.reservation?.id!==form.dataset.reservationId) return;
   if (form.dataset.conflict==='true') { form.querySelector('.form-error').textContent='최신 자료 정보를 확인하고 삭제 기준을 선택해 주세요.'; return; }
   const context=queueContext(), identity=identityId;
   const path=`/api/trips/${form.dataset.tripId}/reservations/${form.dataset.reservationId}/attachments/${form.dataset.fileId}`;
@@ -718,6 +732,7 @@ function closeDialog() {
 dialog.addEventListener('cancel', event => { if (dialog.querySelector('[data-busy="true"]')) event.preventDefault(); });
 dialog.addEventListener('close', () => {
   invitationDialog=null;
+  memberDialog=null;
   clearTimeout(invitationExpiryTimer);
   if (opener?.isConnected) opener.focus();
   else content.focus({preventScroll:true});
@@ -738,6 +753,11 @@ function showTaskForm(taskId, nextStatus) {
 
 function showPeople() {
   showDialog('함께 준비하는 동행', `<p>공동 항목은 편집자가 함께 수정해요. 나만 보기 항목은 작성자만 볼 수 있어요.</p><ul class="member-list">${state.members.map(member => `<li><span>${esc(member.displayName)}${member.id === state.user.id ? ' · 나' : ''}</span><strong>${roleNames[member.role]}</strong></li>`).join('')}</ul>${state.trip.role === 'admin' ? `<form id="invite-form" data-trip-id="${state.trip.id}"><label>초대 권한<select name="role"><option value="editor">편집자 · 여행과 준비 수정</option><option value="viewer">열람자 · 공동 정보 보기</option></select></label><p class="hint">24시간 유효한 1회용 링크를 만들어요. 링크는 동행자에게 직접 전달해 주세요. 같은 서버 주소에 접속해야 해요.</p><p class="form-error" role="alert"></p><div id="invite-result" hidden></div><div class="dialog-actions"><button class="primary" type="submit">초대 링크 만들기</button></div></form>` : '<p class="hint">초대 링크는 관리자만 만들 수 있어요.</p>'}<div class="dialog-actions">${button('close','닫기','secondary')}</div>`);
+  if(state.trip.role==='admin' && state.memberRolesEnabled) {
+    dialog.querySelector('.member-list').outerHTML=`<section class="member-roles" aria-labelledby="member-roles-title"><div class="invitation-heading"><h3 id="member-roles-title">동행 권한</h3>${button('refresh-member-roles','권한 새로고침','secondary')}</div><p class="hint">편집자는 여행·준비·예약·파일·장소·일정을 수정해요. 열람자는 허용된 정보를 볼 수 있어요. 나만 보기와 담당 지정은 그대로 유지돼요. 자신과 관리자는 변경할 수 없어요.</p><p class="member-role-status" role="status" aria-live="polite"></p><div class="member-role-list"></div></section>`;
+    memberDialog={root:dialog.querySelector('.member-roles'),tripId:state.trip.id,identity:identityId,sequence:0,rows:[],ready:false,busy:false};
+    void loadMemberRoles(memberDialog);
+  }
   if(state.trip.role==='admin' && state.invitationManagementEnabled) {
     const form=dialog.querySelector('#invite-form');
     form.insertAdjacentHTML('afterend',`<section class="pending-invitations" aria-labelledby="pending-invitations-title"><div class="invitation-heading"><h3 id="pending-invitations-title">사용 가능한 초대</h3>${button('refresh-invitations','새로고침','secondary')}</div><p class="hint">초대 번호로 구분해요. 이전 링크는 다시 표시하지 않아요.</p><p class="invitation-status" role="status" aria-live="polite"></p><div class="invitation-list"></div></section>`);
@@ -745,6 +765,151 @@ function showPeople() {
     void loadInvitations(invitationDialog);
   }
 }
+
+function currentMemberDialog(context) {
+  return context && memberDialog===context && context.root.isConnected && dialog.open && context.identity===identityId && context.tripId===state.trip?.id && currentRoute().tripId===context.tripId;
+}
+function memberReference(row) {
+  return `<strong>${esc(row.displayName)}</strong><small class="invitation-reference">동행 번호 ${esc(row.id)}</small>`;
+}
+function renderMemberRoles(context) {
+  const list=context.root.querySelector('.member-role-list');
+  list.innerHTML=`<ul class="member-role-rows">${context.rows.map(row=>`<li data-member-id="${esc(row.id)}"><div>${memberReference(row)}<span>현재 ${roleNames[row.role]}${row.id===state.user.id?' · 나':''}</span></div>${row.id!==state.user.id && row.role!=='admin'?`<div class="member-role-edit"><label>새 권한<select aria-label="${esc(row.displayName)} 새 권한"><option value="editor" ${row.role==='viewer'?'selected':''}>편집자</option><option value="viewer" ${row.role==='editor'?'selected':''}>열람자</option></select></label>${button('choose-member-role','변경 확인','secondary')}</div><div class="member-role-confirm" hidden></div>`:''}</li>`).join('')}</ul>`;
+  if(!context.rows.some(row=>row.role!=='admin'&&row.id!==state.user.id))list.insertAdjacentHTML('beforeend','<p class="hint">권한을 변경할 동행이 없어요. 편집자나 열람자를 초대해 주세요.</p>');
+  for(const row of context.rows) {
+    const pending=pendingMemberRoles.get(`${context.tripId}:${row.id}`);
+    if(pending)showMemberConfirmation(context,row,pending);
+  }
+}
+async function loadMemberRoles(context,message='') {
+  if(!currentMemberDialog(context) || context.busy)return;
+  const sequence=++context.sequence;
+  context.ready=false;
+  context.root.setAttribute('aria-busy','true');
+  context.root.querySelectorAll('button,select').forEach(control=>control.disabled=true);
+  const status=context.root.querySelector('.member-role-status');
+  status.textContent='현재 동행 권한을 불러오는 중이에요.';
+  clearInvitationShare(dialog.querySelector('#invite-form'));
+  try {
+    const [data,trip]=await Promise.all([api(`/api/trips/${context.tripId}/members`),api(`/api/trips/${context.tripId}`)]);
+    if(!currentMemberDialog(context) || sequence!==context.sequence)return;
+    if(trip.trip.role!=='admin') {await refreshTripPermissions();return;}
+    context.rows=data.members;state.members=data.members;context.ready=true;
+    renderMemberRoles(context);
+    status.textContent=message || '현재 권한이에요. 변경할 동행과 권한을 선택해 주세요.';
+  } catch(error) {
+    if(!currentMemberDialog(context) || sequence!==context.sequence || expired(error))return;
+    context.root.querySelector('.member-role-list').replaceChildren();
+    status.textContent=error.message+' 권한 새로고침으로 다시 확인해 주세요.';
+  } finally {
+    if(currentMemberDialog(context) && sequence===context.sequence) {
+      context.root.setAttribute('aria-busy','false');
+      context.root.querySelector('[data-action="refresh-member-roles"]').disabled=false;
+    }
+  }
+}
+function showMemberConfirmation(context,row,pending) {
+  const item=context.root.querySelector(`[data-member-id="${row.id}"]`);
+  if(!item?.querySelector('.member-role-confirm'))return;
+  const confirm=item.querySelector('.member-role-confirm');
+  const role=pending?.role || item.querySelector('select').value;
+  if(!pending && role===row.role) {context.root.querySelector('.member-role-status').textContent='현재 권한과 다른 권한을 선택해 주세요.';return;}
+  item.querySelector('.member-role-edit').hidden=true;
+  confirm.hidden=false;confirm.dataset.role=role;
+  confirm.innerHTML=`${memberReference(row)}<p>${roleNames[pending?.oldRole || row.role]} → <strong>${roleNames[role]}</strong> 변경을 저장할까요?</p><p class="hint">${role==='viewer'?'다음 요청부터 수정할 수 없고 허용된 정보는 계속 볼 수 있어요.':'공동 정보를 수정할 수 있어요. 관리자 권한은 주어지지 않아요.'}</p>${pending?'<p class="notice">이전 요청의 결과를 확인하지 못했어요. 같은 요청으로 결과를 확인한 뒤 현재 권한을 다시 불러와요.</p>':''}<p class="form-error" role="alert"></p><div class="dialog-actions">${button('save-member-role',pending?'같은 요청 결과 확인':'권한 변경 저장')}${button('cancel-member-role','돌아가기','secondary')}</div>`;
+  clearInvitationShare(dialog.querySelector('#invite-form'));
+  if(!pending)confirm.querySelector('button').focus();
+}
+async function saveMemberRole(context,row) {
+  if(!currentMemberDialog(context) || !context.ready || context.busy)return;
+  const item=context.root.querySelector(`[data-member-id="${row.id}"]`),slot=`${context.tripId}:${row.id}`;
+  let pending=pendingMemberRoles.get(slot);
+  if(!pending) {
+    pending={role:item.querySelector('.member-role-confirm').dataset.role,version:row.version,oldRole:row.role,key:crypto.randomUUID()};
+    pendingMemberRoles.set(slot,pending);
+  }
+  context.busy=true;context.sequence++;
+  setBusy(context.root,true);
+  context.root.querySelector('.member-role-status').textContent='권한 변경 결과를 확인하는 중이에요.';
+  try {
+    await api(`/api/trips/${context.tripId}/members/${row.id}`,{method:'PUT',body:{role:pending.role,version:pending.version},key:pending.key});
+    if(!currentMemberDialog(context))return;
+    pendingMemberRoles.delete(slot);
+    context.busy=false;setBusy(context.root,false);
+    await loadMemberRoles(context,'저장 요청을 처리했어요. 다시 조회한 현재 권한을 확인해 주세요.');
+  } catch(error) {
+    if(!currentMemberDialog(context) || expired(error))return;
+    context.busy=false;setBusy(context.root,false);
+    if(error.code==='NETWORK' || error.status>=500) {
+      showMemberConfirmation(context,row,pending);
+      item.querySelector('.form-error').textContent=error.message;
+    } else {
+      pendingMemberRoles.delete(slot);
+      await loadMemberRoles(context,error.status===409?'다른 변경이 먼저 저장되었어요. 현재 권한을 확인한 뒤 변경을 다시 선택해 주세요.':error.message);
+    }
+  } finally {
+    if(currentMemberDialog(context)) {
+      context.busy=false;
+      context.root.querySelector('[data-action="refresh-member-roles"]').focus();
+    }
+  }
+}
+function handlePermissionDenial(path,code) {
+  if (code!=='READ_ONLY' && code!=='ADMIN_ONLY') return;
+  const tripId=state.trip?.id;
+  if (!tripId || currentRoute().tripId!==tripId) return;
+  // A refused write is authoritative even if the follow-up read fails.
+  if (code==='READ_ONLY' && (path===`/api/trips/${tripId}` || path.startsWith(`/api/trips/${tripId}/`))) applyTripRole('viewer');
+  void refreshTripPermissions();
+}
+
+function applyTripRole(role) {
+  if(state.trip.role===role)return;
+  state.trip={...state.trip,role};
+  state.members=state.members.map(member=>{
+    const current={...member,...(member.id===state.user?.id?{role}:{})};
+    if(role!=='admin')delete current.version;
+    return current;
+  });
+  renderShell();
+  const route=currentRoute();
+  if(['home','prep'].includes(route.screen))renderTrip();
+  else if(route.screen==='bookings') {
+    if (!canWrite() && route.reservationId) {
+      for (const entry of queue()) {
+        if (entry.status==='queued') {
+          entry.status='failed';
+          entry.message='권한 변경으로 전송을 멈췄어요. 편집 권한을 받으면 다시 시도해 주세요.';
+        }
+      }
+      rememberQueue();
+    }
+    renderReservations();
+  }
+  else if(route.screen==='map' && state.placesEnabled)renderPlaces();
+  else if(route.screen==='schedule' && state.itinerary)renderSchedule();
+  if(dialog.open) {
+    if(memberDialog || invitationDialog) {dialog.close();toast('현재 권한을 새로 확인했어요.');}
+    else {
+      dialog.querySelectorAll('form').forEach(syncRoleForm);
+      const error=dialog.querySelector('.form-error');
+      if(error)error.textContent=canWrite()?'편집 권한을 확인했어요. 입력을 확인하고 저장해 주세요.':'열람 권한으로 변경되었어요. 입력은 유지했지만 저장할 수 없어요.';
+    }
+  }
+}
+
+async function refreshTripPermissions() {
+  const tripId=state.trip?.id,identity=identityId,view=loadId,sequence=++permissionSequence;
+  if(!tripId)return;
+  try {
+    const data=await api(`/api/trips/${tripId}`);
+    if(identity!==identityId || view!==loadId || sequence!==permissionSequence || state.trip?.id!==tripId || currentRoute().tripId!==tripId)return;
+    applyTripRole(data.trip.role);
+  } catch(error) {
+    if(identity===identityId && view===loadId && sequence===permissionSequence && state.trip?.id===tripId)expired(error);
+  }
+}
+window.addEventListener('focus',()=>{if(state.memberRolesEnabled)void refreshTripPermissions();});
 
 function currentInvitationDialog(context) {
   return context && invitationDialog===context && dialog.open && context.form.isConnected && context.identity===identityId && context.tripId===state.trip?.id && currentRoute().tripId===context.tripId;
@@ -847,6 +1012,13 @@ async function revokeInvitation(context,item,row) {
   }
 }
 
+function syncRoleForm(form) {
+  if(!form.dataset.tripId || form.dataset.tripId!==state.trip?.id || !['trip-form','task-form','reservation-form','place-form','itinerary-form','file-delete-form'].includes(form.id))return;
+  form.querySelectorAll('button[type="submit"]').forEach(control=>{
+    if(!canWrite()) {control.dataset.roleBlocked='true';control.disabled=true;}
+    else if(control.dataset.roleBlocked==='true') {delete control.dataset.roleBlocked;control.disabled=form.dataset.busy==='true';}
+  });
+}
 function setBusy(form, busy) {
   form.dataset.busy = String(busy);
   form.setAttribute('aria-busy', String(busy));
@@ -855,6 +1027,7 @@ function setBusy(form, busy) {
     else element.disabled = element.dataset.wasDisabled === 'true';
   });
   form.querySelector('button[type="submit"]')?.classList.toggle('saving', busy);
+  syncRoleForm(form);
 }
 
 function formError(form, error) {
@@ -942,6 +1115,7 @@ async function submitAuth(form) {
     state.itineraryEnabled=data.features?.itinerary===true;
     state.mapsEnabled=data.features?.maps===true&&!!globalThis.YeomoaMaps;
     state.invitationManagementEnabled=data.features?.invitationManagement===true;
+    state.memberRolesEnabled=data.features?.memberRoles===true;
     restoreItineraryWrites();
     restorePlaceWrites();
     authMode = 'login';
@@ -1054,6 +1228,20 @@ document.addEventListener('click', async event => {
   if (!target || target.disabled) return;
   const action = target.dataset.action;
   const form = target.closest('form');
+  if(action==='refresh-member-roles')void loadMemberRoles(memberDialog);
+  if(['choose-member-role','save-member-role','cancel-member-role'].includes(action)) {
+    const context=memberDialog,item=target.closest('[data-member-id]');
+    if(!currentMemberDialog(context) || !context.ready || context.busy || !item)return;
+    const row=context.rows.find(value=>value.id===item.dataset.memberId);
+    if(!row)return;
+    if(action==='choose-member-role')showMemberConfirmation(context,row,pendingMemberRoles.get(`${context.tripId}:${row.id}`));
+    if(action==='save-member-role')void saveMemberRole(context,row);
+    if(action==='cancel-member-role') {
+      item.querySelector('.member-role-confirm').hidden=true;
+      item.querySelector('.member-role-edit').hidden=false;
+      item.querySelector('[data-action="choose-member-role"]').focus();
+    }
+  }
   if(action==='refresh-invitations')void loadInvitations(invitationDialog);
   if(['revoke-invitation','confirm-revoke-invitation','dismiss-revoke-invitation'].includes(action)) {
     const context=invitationDialog,item=target.closest('[data-invitation-id]');
@@ -1153,9 +1341,10 @@ document.addEventListener('click', async event => {
   }
   if (action === 'copy-invite') {
     const input = form.elements.inviteLink;
+    const identity=identityId,trip=state.trip?.id;
     input.select();
-    try { await navigator.clipboard.writeText(input.value); toast('초대 링크를 복사했어요.'); }
-    catch { toast('링크를 선택했어요. 복사 단축키로 복사해 주세요.'); input.focus(); }
+    try { await navigator.clipboard.writeText(input.value); if(identity===identityId && input.isConnected && dialog.open && state.trip?.id===trip)toast('초대 링크를 복사했어요.'); }
+    catch { if(identity===identityId && input.isConnected && dialog.open && state.trip?.id===trip){toast('링크를 선택했어요. 복사 단축키로 복사해 주세요.');input.focus();} }
   }
   if (action === 'logout') {
     target.disabled = true;
@@ -1180,6 +1369,7 @@ async function start() {
     state.itineraryEnabled=data.features?.itinerary===true;
     state.mapsEnabled=data.features?.maps===true&&!!globalThis.YeomoaMaps;
     state.invitationManagementEnabled=data.features?.invitationManagement===true;
+    state.memberRolesEnabled=data.features?.memberRoles===true;
     restoreItineraryWrites();
     restorePlaceWrites();
     await loadView();

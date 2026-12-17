@@ -15,7 +15,7 @@ public class TripService {
         if(m==null) throw DomainFailure.notFound();
         String role=(String)m.get("role");
         if(mode.equals("write") && role.equals("viewer")) throw new DomainFailure(403,"READ_ONLY","열람자는 변경할 수 없어요.");
-        if(mode.equals("admin") && !role.equals("admin")) throw new DomainFailure(403,"ADMIN_ONLY","관리자만 초대를 관리할 수 있어요.");
+        if(mode.equals("admin") && !role.equals("admin")) throw new DomainFailure(403,"ADMIN_ONLY","관리자만 동행과 초대를 관리할 수 있어요.");
         return role;
     }
     void lockMembers(String trip,String actor,String other,String mode) {
@@ -36,8 +36,30 @@ public class TripService {
         Map<String,Object> result=Sql.publicRow(t);result.put("role",role);return result;
     }
     List<Map<String,Object>> members(String trip,String actor) {
-        member(trip,actor,"read",true);
-        return db.queryForList("SELECT u.id,u.display_name,m.role FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.trip_id=? ORDER BY u.display_name COLLATE \"C\",u.id COLLATE \"C\"",trip).stream().map(Sql::publicRow).toList();
+        String role=member(trip,actor,"read",true);
+        return db.queryForList("SELECT u.id,u.display_name,m.role"+(role.equals("admin")?",m.version":"")+" FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.trip_id=? ORDER BY u.display_name COLLATE \"C\",u.id COLLATE \"C\"",trip).stream().map(Sql::publicRow).toList();
+    }
+    Map<String,Object> managedMember(String trip,String actor,String target) {
+        member(trip,actor,"admin",true);
+        if(actor.equals(target))throw new DomainFailure(403,"MEMBER_PROTECTED","자신의 권한은 변경할 수 없어요.");
+        Map<String,Object> m=Sql.one(db,"SELECT u.id,u.display_name,m.role,m.version FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.trip_id=? AND m.user_id=? AND m.role<>'admin' FOR UPDATE OF m",trip,target);
+        if(m==null)throw DomainFailure.notFound();
+        return Sql.publicRow(m);
+    }
+    MutationService.Reply changeMemberRole(String trip,String actor,String target,Object raw) {
+        Map<String,Object> b=Input.object(raw,List.of("role","version"));
+        String role=Input.choice(b.get("role"),List.of("editor","viewer"),"INVALID_ROLE","편집자 또는 열람자를 선택해 주세요.");
+        long version=Input.version(b.get("version"));
+        Map<String,Object> current=managedMember(trip,actor,target);
+        if(((Number)current.get("version")).longValue()!=version || version==9007199254740991L || role.equals(current.get("role")))
+            throw new DomainFailure(409,"MEMBER_CHANGED","동행 권한이 변경되었어요. 새로고침 후 현재 권한을 확인하고 다시 선택해 주세요.");
+        db.update("UPDATE memberships SET role=?,version=version+1 WHERE trip_id=? AND user_id=?",role,trip,target);
+        return MutationService.Reply.of(200,Map.of("member",managedMember(trip,actor,target)),"member-role",trip);
+    }
+    String replayMemberRole(String trip,String actor,String text) {
+        Map<?,?> body=tools.jackson.databind.json.JsonMapper.builder().build().readValue(text,Map.class);
+        if(!(body.get("member") instanceof Map<?,?> m) || !(m.get("id") instanceof String target))throw DomainFailure.notFound();
+        return MutationService.json(Map.of("member",managedMember(trip,actor,target)));
     }
     record TripInput(String name,String destination,String start,String end,long version) {}
     TripInput input(Object body,boolean editing) {
@@ -50,7 +72,7 @@ public class TripService {
     MutationService.Reply create(String actor,TripInput in) {
         String id=Sql.id();
         db.update("INSERT INTO trips(id,name,destination,start_date,end_date,created_at) VALUES(?,?,?,?,?,?)",id,in.name(),in.destination(),in.start(),in.end(),System.currentTimeMillis());
-        db.update("INSERT INTO memberships VALUES(?,?,'admin')",id,actor);
+        db.update("INSERT INTO memberships(trip_id,user_id,role) VALUES(?,?,'admin')",id,actor);
         db.update("INSERT INTO itinerary_versions(trip_id) VALUES(?)",id);
         return MutationService.Reply.of(201,Map.of("trip",get(id,actor)),"trip",id);
     }
@@ -116,7 +138,7 @@ public class TripService {
         Map<String,Object> i=invitation(token,actor,true);String trip=(String)i.get("trip_id");
         if(i.get("used_by")!=null) throw new DomainFailure(409,"INVITE_USED","이미 사용한 초대예요. 내 여행에서 확인해 주세요.");
         if(Sql.one(db,"SELECT role FROM memberships WHERE trip_id=? AND user_id=?",trip,actor)!=null) throw new DomainFailure(409,"ALREADY_MEMBER","이미 참여한 여행이에요.");
-        db.update("INSERT INTO memberships VALUES(?,?,?)",trip,actor,i.get("role"));
+        db.update("INSERT INTO memberships(trip_id,user_id,role) VALUES(?,?,?)",trip,actor,i.get("role"));
         Input.changed(db.update("UPDATE invitations SET used_by=?,version=version+1 WHERE token_hash=? AND version<9007199254740991",actor,AuthenticationService.digest(token)));
         return MutationService.Reply.of(200,Input.map("tripId",trip,"role",i.get("role")),"membership",trip);
     }

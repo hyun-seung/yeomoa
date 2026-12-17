@@ -77,7 +77,7 @@ class ApiIntegrationTest {
         Client c=new Client();c.id=Sql.id();String raw=auth.token();c.cookie="yeomoa_session="+raw;c.csrf=auth.token();
         db.update("INSERT INTO users VALUES(?,?,?,?)",c.id,"u"+c.id,c.id,auth.dummy);
         db.update("INSERT INTO sessions VALUES(?,?,?,?)",AuthenticationService.digest(raw),c.id,c.csrf,System.currentTimeMillis()+3600000);
-        if(trip!=null)db.update("INSERT INTO memberships VALUES(?,?,?)",trip,c.id,role);return c;
+        if(trip!=null)db.update("INSERT INTO memberships(trip_id,user_id,role) VALUES(?,?,?)",trip,c.id,role);return c;
     }
     final Map<String,Object> tripBody=Input.map("name","가상 여행","destination","가상 도시","startDate",null,"endDate",null);
     @Test void mapsLinksSaveOnlyIdPreserveManualDataAndSupportOmissionUnlinkAndLostAckReplay() throws Exception {
@@ -402,7 +402,7 @@ class ApiIntegrationTest {
             Result saved=editor.write(method,path,body,key);assertEquals(method.equals("POST")?201:200,saved.status());
             db.update("UPDATE memberships SET role='viewer' WHERE trip_id=? AND user_id=?",tr,editor.id);assertEquals(403,editor.write(method,path,body,key).status());
             db.update("DELETE FROM memberships WHERE trip_id=? AND user_id=?",tr,editor.id);assertEquals(404,editor.write(method,path,body,key).status());
-            db.update("INSERT INTO memberships VALUES(?,?,'editor')",tr,editor.id);assertEquals(saved.status(),editor.write(method,path,body,key).status());
+            db.update("INSERT INTO memberships(trip_id,user_id,role) VALUES(?,?,'editor')",tr,editor.id);assertEquals(saved.status(),editor.write(method,path,body,key).status());
             db.update("DELETE FROM sessions WHERE user_id=?",editor.id);assertEquals(401,editor.write(method,path,body,key).status());
         }
     }
@@ -663,7 +663,7 @@ class ApiIntegrationTest {
                         String trip="load-trip-"+group;db.update("INSERT INTO trips(id,name,destination,created_at) VALUES(?,?,?,?)",trip,"합성 부하 여행 "+group,"가상 도시",System.currentTimeMillis());
                         for(int n=0;n<10;n++) {
                             int index=group*10+n;String id="load-user-"+index,raw=auth.token(),csrf=auth.token(),role=n==0?"admin":n>=8?"viewer":"editor";
-                            db.update("INSERT INTO users VALUES(?,?,?,?)",id,id,"합성 사용자 "+index,credential);db.update("INSERT INTO memberships VALUES(?,?,?)",trip,id,role);
+                            db.update("INSERT INTO users VALUES(?,?,?,?)",id,id,"합성 사용자 "+index,credential);db.update("INSERT INTO memberships(trip_id,user_id,role) VALUES(?,?,?)",trip,id,role);
                             db.update("INSERT INTO sessions VALUES(?,?,?,?)",AuthenticationService.digest(raw),id,csrf,System.currentTimeMillis()+86400000);
                             actors.add(Input.map("id",id,"trip",trip,"cookie","yeomoa_session="+raw,"csrf",csrf,"task","load-task-"+group+"-"+n,"reservation","load-res-"+group+"-0","version",1,"write",!role.equals("viewer")));
                         }
