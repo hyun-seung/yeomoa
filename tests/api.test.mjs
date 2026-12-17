@@ -447,3 +447,74 @@ test('initial and refresh reads finish before creation, with no dropped rows or 
   assert.equal(ui.refresh.disabled,false);
   assert.equal(ui.submit.disabled,false);
 });
+
+// Exercise the real XHR, permission refresh, queue and delete handlers without a live account.
+async function attachmentRoleFixture() {
+  const source=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
+  const submit={disabled:false,dataset:{},classList:{toggle(){}}};
+  const error={}, list={contains:()=>false};
+  const form={id:'file-delete-form',isConnected:true,dataset:{tripId:'t',reservationId:'r',fileId:'f',version:'1'},
+    setAttribute(){},querySelectorAll:()=>[submit],querySelector:s=>s==='.form-error'?error:submit};
+  const dialog={open:false,addEventListener(){},querySelectorAll:()=>[form],querySelector:()=>error};
+  const ctx={role:'viewer',deletes:0,posts:0};
+  const denied={error:{code:'READ_ONLY',message:'열람자는 변경할 수 없어요.'}};
+  class Upload {
+    upload={};
+    open(){}
+    setRequestHeader(){}
+    send(){ctx.posts++;this.status=403;this.responseText=JSON.stringify(denied);this.onload();}
+  }
+  const ui=runInNewContext(source.replace('void start();','')+`
+    state.trip={id:'t',role:'editor'};
+    state.user={id:'u'};
+    state.reservation={id:'r'};
+    renderShell=()=>{};
+    renderReservations=()=>{renderQueue();void runQueue();};
+    renderAttachments=()=>{};
+    ({state,queue:queue(),runQueue,refreshTripPermissions,remove:()=>confirmFileDelete(form)})
+  `,{form,XMLHttpRequest:Upload,window:{addEventListener(){}},document:{addEventListener(){},
+    querySelector:s=>s==='#upload-queue'?list:dialog},location:{hash:'#trip/t/bookings/r'},crypto:{randomUUID},
+    fetch:async(path,{method})=>{
+      if(method==='DELETE'){ctx.deletes++;return {ok:false,status:403,json:async()=>denied};}
+      if(path==='/api/trips/t' && ctx.offline)throw new Error('offline');
+      return {ok:true,json:async()=>path==='/api/trips/t'?{trip:{role:ctx.role}}:{attachments:[]}};
+    }});
+  return {ctx,submit,dialog,list,...ui};
+}
+
+test('attachment upload denial pauses the queue and hides retries until editing is restored',async()=>{
+  const ui=await attachmentRoleFixture();
+  ui.ctx.offline=true;
+  const keys=[randomUUID(),randomUUID()];
+  for(const key of keys)ui.queue.push({key,file:{},name:'test.png',size:70,status:'queued'});
+  await ui.runQueue();
+  assert.equal(ui.state.trip.role,'viewer');
+  assert.equal(ui.ctx.posts,1);
+  assert.doesNotMatch(ui.list.innerHTML,/retry-upload|전송 대기 중/);
+  ui.ctx.offline=false;
+  ui.ctx.role='editor';
+  await ui.refreshTripPermissions();
+  assert.deepEqual(Array.from(ui.queue,e=>e.key),keys);
+  assert.equal(ui.ctx.posts,1);
+  assert.equal(ui.list.innerHTML.match(/retry-upload/g)?.length,2);
+});
+
+test('open file deletion locks on downgrade and on 403, including after busy cleanup',async()=>{
+  const ui=await attachmentRoleFixture();
+  ui.dialog.open=true;
+  await ui.refreshTripPermissions();
+  assert.equal(ui.submit.disabled,true);
+  await ui.remove();
+  assert.equal(ui.ctx.deletes,0);
+  ui.ctx.role='editor';
+  await ui.refreshTripPermissions();
+  assert.equal(ui.submit.disabled,false);
+  ui.ctx.role='viewer';
+  await ui.remove();
+  assert.equal(ui.submit.disabled,true);
+  await ui.remove();
+  assert.equal(ui.ctx.deletes,1);
+  ui.ctx.role='editor';
+  await ui.refreshTripPermissions();
+  assert.equal(ui.submit.disabled,false);
+});
