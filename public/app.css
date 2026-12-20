@@ -160,7 +160,7 @@ html{scroll-padding-top:86px}
 }
 
 @media(hover:hover){button:not(:disabled):not(.primary):hover,a:hover{color:var(--g)}
-.primary:hover{background:#084a3c;color:white}
+.primary:not(:disabled):hover{background:#084a3c;color:white}
 .place:hover .photo{transform:scale(1.06)}
 .task:hover,.booking:hover,.stop:hover{background:#f6faf8}
 .pen:hover{background:white}
@@ -659,6 +659,8 @@ main.wrap{min-height:55vh}
 .section-heading h2>span{color:var(--sub);font-size:14px;font-weight:500}
 .primary,.secondary{min-height:44px;display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:11px 16px;border-radius:12px;font-size:14px;font-weight:620}
 .primary{color:white;background:var(--g)}
+.primary:disabled{background:#e1e8e4;color:#465953;cursor:not-allowed}
+.primary:disabled.saving{cursor:progress}
 .secondary{color:var(--g);border:1px solid #cedbd4;background:white;white-space:normal}
 .text-link{display:inline-flex;align-items:center;gap:7px;color:var(--g);font-size:14px;min-height:38px;line-height:1.5}
 .text-link>.icon{width:16px;height:16px}
