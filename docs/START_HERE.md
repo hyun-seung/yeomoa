@@ -1,5 +1,7 @@
 # 여모아 개발 시작
 
+`public/`은 2026-12-19 비공개 서버에 배포한 v0.3 화면의 소스다. 실제 여행 요약에서 동행·준비·예약·장소를 각각 불러오며 실패한 자료만 다시 불러올 수 있다. 미리보기의 가상 데이터·초기화 기능은 앱에 포함하지 않는다. DB는 V6를 유지한다. [정적 자산과 검증 범위](operations.md#v03-화면-비공개-배포)를 확인한다.
+
 2026-12-18 비공개 서버에 V6 `e305f09`를 배포했다. [동행 권한 변경](api/first-slice.md#spring-v6-동행-권한)은 여행 관리자가 기존 동행의 편집자·열람자 권한을 바꾸는 기능이다. 관리자 변경과 멤버 삭제는 제외했다. 배포 및 백업 내역은 [운영 기록](operations.md#v6-동행-권한)을 확인한다.
 
 2026-12-16 비공개 서버에 하루 동선과 대기 초대 관리를 포함한 V5 `2baa466`을 배포했다. 새 API와 하위 버전 호환은 [초대 관리 계약](api/first-slice.md#spring-v5-대기-초대-관리), 백업 주의는 [운영 문서](operations.md#v5-대기-초대-관리)를 확인한다.
@@ -32,7 +34,7 @@
 
 예약에서는 이름·종류로 생성한 뒤 같은 상세에 JPEG·PNG·WebP·PDF를 올린다. 파일당 20MB(20,000,000바이트), 예약당 활성 10개다. HEIC/HEIF 변환은 없다. 미리보기 미지원 시 다운로드하며, 앱 관리 오프라인 저장과 구분한다. 현지 시각/IANA 타임존과 원 통화 금액 문자열은 선택 입력이다.
 
-`npm test`는 기존 15개와 신규 10개, 총 25개 도메인·HTTP 검사를 임시 SQLite DB·임시 포트에서 실행한다. 사용자 DB `.local/yeomoa.sqlite`는 테스트에 사용하지 않는다. 파일 BLOB·비밀번호 해시·세션 해시·초대·멱등 응답을 포함한 로컬 DB와 백업은 공유하지 않는다. 서버 종료 후 DB와 필요한 SQLite 부속 파일을 일관되게 백업한다. [첫 기능 API](api/first-slice.md)·[예약 API](api/reservations.md)·[ADR 0004](decisions/0004-first-slice.md)·[ADR 0005](decisions/0005-reservation-files.md)를 따른다. 기존 4173 시안은 그대로 보존한다.
+`node --test --test-concurrency=1 tests/*.test.mjs`는 도메인·HTTP·첨부·지도·권한 회귀를 임시 SQLite DB·임시 포트에서 직렬로 실행한다. 사용자 DB `.local/yeomoa.sqlite`는 테스트에 사용하지 않는다. 파일 BLOB·비밀번호 해시·세션 해시·초대·멱등 응답을 포함한 로컬 DB와 백업은 공유하지 않는다. 서버 종료 후 DB와 필요한 SQLite 부속 파일을 일관되게 백업한다. [첫 기능 API](api/first-slice.md)·[예약 API](api/reservations.md)·[ADR 0004](decisions/0004-first-slice.md)·[ADR 0005](decisions/0005-reservation-files.md)를 따른다. 기존 4173 시안은 그대로 보존한다.
 
 ## 먼저 화면과 큰 기능 검토
 

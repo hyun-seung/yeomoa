@@ -212,7 +212,7 @@ public class ApiController implements org.springframework.boot.webmvc.error.Erro
     }
     static void text(HttpServletResponse r,int status,String text) throws IOException {WebConfiguration.RequestBudget.checkCurrent();r.setStatus(status);r.setHeader("Cache-Control","no-store");r.setContentType("application/json; charset=utf-8");r.getOutputStream().write(text.getBytes(StandardCharsets.UTF_8));}
     void staticFile(String path,String method,HttpServletRequest request,HttpServletResponse response) throws IOException {
-        String resource=switch(path) {case "/","/index.html"->"static/index.html";case "/app.css"->"static/app.css";case "/app.js"->"static/app.js";case "/maps.js"->"static/maps.js";case "/assets/brand/yeomoa-icon.png"->"static/assets/brand/yeomoa-icon.png";default->null;};
+        String resource=switch(path) {case "/","/index.html"->"static/index.html";case "/app.css"->"static/app.css";case "/app.js"->"static/app.js";case "/maps.js"->"static/maps.js";case "/tokyo.webp"->"static/tokyo.webp";case "/sky.webp"->"static/sky.webp";case "/places.webp"->"static/places.webp";case "/assets/brand/yeomoa-icon.png"->"static/assets/brand/yeomoa-icon.png";default->null;};
         if(resource==null || !List.of("GET","HEAD").contains(method))throw DomainFailure.notFound();
         ClassPathResource file=new ClassPathResource(resource);response.setHeader("Cache-Control","no-store");
         if(resource.endsWith(".html")) {
@@ -222,7 +222,7 @@ public class ApiController implements org.springframework.boot.webmvc.error.Erro
             byte[] bytes=html.getBytes(StandardCharsets.UTF_8);response.setContentType("text/html; charset=utf-8");response.setContentLengthLong(bytes.length);
             if(!method.equals("HEAD"))response.getOutputStream().write(bytes);return;
         }
-        response.setContentType(resource.endsWith(".html")?"text/html; charset=utf-8":resource.endsWith(".css")?"text/css; charset=utf-8":resource.endsWith(".js")?"text/javascript; charset=utf-8":"image/png");response.setContentLengthLong(file.contentLength());
+        response.setContentType(resource.endsWith(".html")?"text/html; charset=utf-8":resource.endsWith(".css")?"text/css; charset=utf-8":resource.endsWith(".js")?"text/javascript; charset=utf-8":resource.endsWith(".webp")?"image/webp":"image/png");response.setContentLengthLong(file.contentLength());
         if(!method.equals("HEAD"))try(InputStream input=file.getInputStream()){input.transferTo(response.getOutputStream());}
     }
 }

@@ -10,6 +10,9 @@ const staticFiles = new Map([
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
   ['/index.html', ['public/index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['public/app.js', 'text/javascript; charset=utf-8']],
+  ['/tokyo.webp', ['public/tokyo.webp', 'image/webp']],
+  ['/sky.webp', ['public/sky.webp', 'image/webp']],
+  ['/places.webp', ['public/places.webp', 'image/webp']],
   ['/app.css', ['public/app.css', 'text/css; charset=utf-8']],
   ['/assets/brand/yeomoa-icon.png', ['assets/brand/yeomoa-icon.png', 'image/png']],
 ]);

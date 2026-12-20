@@ -73,6 +73,24 @@ class ApiIntegrationTest {
         Result write(String method,String path,Object body) throws Exception {return write(method,path,body,Sql.id());}
         Result upload(String path,byte[] bytes,String key,String mime,String name) throws Exception {return call("POST",path,bytes,key,Map.of("Content-Type",mime,"X-File-Name",URLEncoder.encode(name,StandardCharsets.UTF_8).replace("+","%20")));}
     }
+    @Test void illustratedUiServesOnlyExactPublicWebpWithGetHeadAndSecurityHeaders() throws Exception {
+        Client c=new Client();
+        for(String name:List.of("tokyo","sky","places")) {
+            String path="/"+name+".webp";
+            byte[] expected=new org.springframework.core.io.ClassPathResource("static"+path).getContentAsByteArray();
+            Result get=c.get(path),head=c.call("HEAD",path,null,null,Map.of());
+            assertEquals(200,get.status());assertEquals(200,head.status());
+            assertArrayEquals(expected,get.bytes());assertEquals(0,head.bytes().length);
+            for(Result response:List.of(get,head)) {
+                assertEquals("image/webp",response.headers().firstValue("content-type").orElse(""));
+                assertEquals(Integer.toString(expected.length),response.headers().firstValue("content-length").orElse(""));
+                assertEquals("nosniff",response.headers().firstValue("x-content-type-options").orElse(""));
+                assertTrue(response.headers().firstValue("content-security-policy").orElse("").contains("default-src 'self'"));
+            }
+            assertEquals(404,c.write("POST",path,Map.of()).status());
+        }
+        for(String path:List.of("/preview/v3/tokyo.webp","/public/tokyo.webp","/unknown.webp","/tokyo.webp/extra","/sky.webp.bak","/docs/operations.md"))assertEquals(404,c.get(path).status());
+    }
     Client actor(String role,String trip) throws Exception {
         Client c=new Client();c.id=Sql.id();String raw=auth.token();c.cookie="yeomoa_session="+raw;c.csrf=auth.token();
         db.update("INSERT INTO users VALUES(?,?,?,?)",c.id,"u"+c.id,c.id,auth.dummy);

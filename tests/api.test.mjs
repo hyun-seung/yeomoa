@@ -292,7 +292,21 @@ test('allowlisted static paths, traversal protection, security headers and reque
   assert.match(index.headers.get('content-security-policy'),/frame-ancestors 'none'/);
   assert.equal(index.headers.get('referrer-policy'),'no-referrer');
   assert.match(await index.text(),/Yeomoa/);
-  for (const path of ['/.local/yeomoa.sqlite','/server/api.mjs','/AGENTS.md','/preview/app.html','/../README.md','/%2e%2e/.local/yeomoa.sqlite','/assets/brand/../../README.md']) {
+  for (const name of ['tokyo','sky','places']) {
+    const path=`/${name}.webp`;
+    const expected=await readFile(new URL(`../public/${name}.webp`,import.meta.url));
+    const get=await fetch(f.origin+path),head=await fetch(f.origin+path,{method:'HEAD'});
+    for (const response of [get,head]) {
+      assert.equal(response.status,200);
+      assert.equal(response.headers.get('content-type'),'image/webp');
+      assert.equal(response.headers.get('x-content-type-options'),'nosniff');
+      assert.equal(response.headers.get('cache-control'),'no-store');
+    }
+    assert.deepEqual(Buffer.from(await get.arrayBuffer()),expected);
+    assert.equal((await head.arrayBuffer()).byteLength,0);
+    assert.equal((await fetch(f.origin+path,{method:'POST'})).status,404);
+  }
+  for (const path of ['/unknown.webp','/public/sky.webp','/sky.webp/extra','/sky.webp.bak','/.local/yeomoa.sqlite','/server/api.mjs','/AGENTS.md','/preview/app.html','/../README.md','/%2e%2e/.local/yeomoa.sqlite','/assets/brand/../../README.md']) {
     const status=await new Promise((resolve,reject) => {
       const req=httpRequest(f.origin,{path},res=>{res.resume();resolve(res.statusCode);});
       req.on('error',reject);req.end();
@@ -446,6 +460,30 @@ test('initial and refresh reads finish before creation, with no dropped rows or 
   assert.deepEqual(Array.from(ui.ctx.rows,row=>row.id),['a','b','new']);
   assert.equal(ui.refresh.disabled,false);
   assert.equal(ui.submit.disabled,false);
+});
+
+test('home bookings use each local calendar and resolved zones, keep unknown times, and exclude cancellation',async()=>{
+  const source=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
+  const maps=await readFile(new URL('../public/maps.js',import.meta.url),'utf8');
+  const fixed=Date.parse('2026-12-19T00:30:00Z');
+  class Clock extends Date {constructor(...args){super(...(args.length?args:[fixed]));}static now(){return fixed;}}
+  const element={addEventListener(){}};
+  const context={Date:Clock,Intl,URL,window:{addEventListener(){}},document:{querySelector:()=>element,addEventListener(){}},location:{hash:''}};
+  const result=runInNewContext(maps+'\n'+source.replace('void start();','')+`
+    state.reservations=[
+      {id:'la-today',bookingStatus:'confirmed',startLocal:'2026-12-18T18:00',startZone:'America/Los_Angeles'},
+      {id:'tokyo-today',bookingStatus:'confirmed',startLocal:'2026-12-19T10:00',startZone:'Asia/Tokyo'},
+      {id:'tokyo-past',bookingStatus:'confirmed',startLocal:'2026-12-18T23:59',startZone:'Asia/Tokyo'},
+      {id:'cancelled',bookingStatus:'cancelled',startLocal:'2026-12-19T00:01',startZone:'UTC'},
+      {id:'undecided',bookingStatus:'pending',startLocal:null,startZone:null}
+    ];
+    const ordered=upcomingReservations().map(row=>row.id);
+    state.reservations=[{id:'unsupported',bookingStatus:'pending',startLocal:'2026-12-18T10:00',startZone:'SystemV/EST5'}];
+    ({ordered,unsupported:upcomingReservations().map(row=>row.id),yearOne:prettyDate('0001-01-01',true)})
+  `,context);
+  assert.deepEqual(Array.from(result.ordered),['tokyo-today','la-today','undecided']);
+  assert.deepEqual(Array.from(result.unsupported),['unsupported']);
+  assert.match(result.yearOne,/^1\. 1\. 1/);
 });
 
 // Exercise the real XHR, permission refresh, queue and delete handlers without a live account.

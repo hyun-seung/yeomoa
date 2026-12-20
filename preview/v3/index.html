@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<meta name="robots" content="noindex">
+<title>Yeomoa · 도쿄 봄 여행</title>
+<link rel="icon" href="icon.webp">
+<link rel="stylesheet" href="style.css">
+<script src="ui.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">본문으로 이동</a>
+<header><div class="wrap top">
+  <a class="logo" href="#home" aria-label="Yeomoa 여행 요약"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="13" fill="currentColor"/><path d="M6.8 19 32 7.6l-8.2 25-5.7-10.2L28 12l-12.3 8.9Z" fill="white"/><path d="m17.8 24.5-3.3 6 .2-8.3Z" fill="#bdf0d9"/></svg>Yeomoa</a>
+  <button class="switch" data-act="trips">내 여행 <span data-icon="down"></span></button>
+  <nav aria-label="여행 메뉴"></nav>
+  <button class="sample" data-act="guide">시안 <span>v0.3</span></button>
+  <button class="profile" data-act="people" aria-label="동행과 내 권한 보기"><span class="avatar">지</span><span data-icon="down"></span></button>
+</div></header>
+<main id="main" class="wrap" tabindex="-1"></main>
+<footer class="wrap">Yeomoa · 가상 데이터로 보는 시안 <button data-act="reset">처음으로 되돌리기</button></footer>
+<dialog aria-labelledby="title"></dialog><div id="toast" role="status"></div>
+</body>
+</html>
