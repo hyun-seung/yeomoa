@@ -67,7 +67,7 @@ def check_archive(directory):
     with dump.open('rb') as source:
         listing = run(*compose, 'exec', '-T', 'db', 'pg_restore', '--list', stdin=source, timeout=300)
     require(b'TABLE DATA public attachments ' in listing and b'TABLE DATA public users ' in listing, 'archive')
-    for table in ('places', 'itinerary_versions', 'itinerary_entries', 'trip_history'):
+    for table in ('places', 'itinerary_versions', 'itinerary_entries', 'trip_history','atlas_marks'):
         if table in manifest['counts']:
             require(('TABLE DATA public ' + table + ' ').encode() in listing, table + ' archive')
     for item in manifest['objects']:
@@ -104,6 +104,12 @@ def maintain():
         if not obj['State']['Running']:
             run(*compose, 'start', service, timeout=150)
     wait_for(ready, 150)
+    # Older installations keep their existing schedule until explicitly disabled.
+    enabled = config.get('dailyBackup', True)
+    require(type(enabled) is bool, 'dailyBackup must be a boolean')
+    if not enabled:
+        write_status('ready-no-backup')
+        return
     day = (dt.datetime.now() - dt.timedelta(hours=4)).date().isoformat()
     DAILY.mkdir(mode=0o700, exist_ok=True)
     require(not DAILY.is_symlink() and not DAILY.stat().st_mode & 0o077, 'unsafe directory')

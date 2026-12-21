@@ -71,9 +71,21 @@ Mac mini와 같은 계정으로 Tailscale에 연결하고 `https://<Mac mini의 
 
 실제 배포 디렉터리에서 `docker compose --env-file compose.env -f compose.yaml -f restart.yaml start db app`으로 기존 컨테이너를 시작할 수 있다. 운영용 [재시작 설정](../scripts/mac-mini/restart.yaml)은 격리 시험용 기본 설정과 구분한다. [예약 작업](../scripts/mac-mini/maintenance.py)은 배포본과 같은 디렉터리에 있다. 재배포 시 `maintenance-config.json`의 프로젝트·소유자·이미지 ID·파일 해시를 새 검증본에 맞춰 관리한다.
 
-예약 작업은 04시부터 다음 날 04시 전까지 첫 성공한 통합 백업을 `daily/`에 기록한다. 로그인이 늦어도 해당 구간에 성공한 백업이 없으면 실행한다. 백업 동안 앱이 잠시 멈춘다. 원본과 덤프의 SHA-256, `pg_restore --list`의 필수 테이블 및 앱 응답을 확인한 뒤 날짜별 JSON에 사본 이름을 기록한다. `first-backup/`과 기존 사본을 자동 삭제하지 않는다. 같은 디스크의 백업이므로 장비 유실에는 대비할 수 없다. 여유 공간과 가장 최근 성공일을 확인한다.
+현재 개인 개발 환경은 `maintenance-config.json`의 `dailyBackup`을 `false`로 설정했다. 예약 작업은 앱과 DB의 자동 재시작을 유지하고 `ready-no-backup`으로 종료한다. 재배포 시 이 값을 보존한다. 이 상태에서는 새 복원 시점이 생기지 않는다. 운영 전 백업 재개와 별도 장비 보관, 격리 복원 검증을 다시 결정한다.
+
+일일 백업을 재개하려면 같은 설정의 `dailyBackup`을 JSON 불리언 `true`로 바꾼다. 이 필드가 없는 이전 설치는 계속 백업한다. 활성화하면 04시부터 다음 날 04시 전까지 첫 성공한 통합 백업을 `daily/`에 기록한다. 백업 동안 앱이 잠시 멈춘다. 원본과 덤프의 SHA-256, `pg_restore --list`의 필수 테이블 및 앱 응답을 확인한 뒤 날짜별 JSON에 사본 이름을 기록한다. 기존 사본을 자동 삭제하지 않는다.
 
 Mac mini에서 `launchctl print gui/$(id -u)/dev.yeomoa.maintenance`의 종료 코드와 배포 디렉터리의 `maintenance.json`, `daily/`의 날짜별 기록을 확인한다. 실패 원인을 해소한 뒤 `launchctl kickstart gui/$(id -u)/dev.yeomoa.maintenance`로 재시도한다. 같은 구간의 성공 기록이 있으면 앱을 멈추거나 백업을 중복 생성하지 않는다. 복구는 아래 절차에 따라 별도 대상으로 수행한다.
+
+### 장애 및 복구 감시
+
+두 Mac에서 로그인할 때와 이후 약 5분마다 [watchdog.py](../scripts/mac-mini/watchdog.py)를 별도 사용자 LaunchAgent `dev.yeomoa.watchdog`로 실행한다. 유지관리 작업과 별도로 동작하며 서비스를 조작하지 않는다.
+
+- 맥 미니의 배포 디렉터리에서 앱 첫 화면, PostgreSQL 응답, 게이트웨이 실행, 호스트와 Docker 볼륨의 여유 공간(각각 20 GiB 이상), 자동 재시작 구성과 유지관리 종료 상태를 검사한다.
+- 현재 Mac의 `~/Library/Application Support/Yeomoa/monitor/`에서 비공개 HTTPS 첫 화면과 SSH로 가져온 맥 미니 점검 기록의 최신성(15분)을 확인한다. SSH 접속 실패 시 원격 세부 결과는 미확인으로 남긴다. 사이트 접속 실패에는 이 Mac의 네트워크 문제도 포함된다.
+- 2회 연속 실패와 이후 첫 정상 응답에 macOS 알림을 보낸다. 기기가 꺼지거나 잠자기 중일 때, 로그인 전에는 해당 기기의 감시를 보장하지 않는다. 알림 설정과 집중 모드에 따라 배너가 보이지 않을 수 있다. 외부 전송은 없다.
+- 각 실행 디렉터리의 소유자 전용 `watchdog.json`에 점검 시각과 결과, 현재 장애(`active`), 최근 전환 64건(`history`)을 기록한다. `pending`은 알림 명령 실패 후 재시도할 기록이다. 접속 설정은 로컬 `watchdog-config.json`에만 둔다. 서버에는 `role=server`와 실제 Compose 프로젝트명 `project`를 두고, 관찰용 Mac에는 `role=observer`, 같은 `project`, SSH 별칭 `host`와 HTTPS 루트 URL `site`를 둔다.
+- `launchctl print gui/$(id -u)/dev.yeomoa.watchdog`로 작업을 확인하고 `launchctl kickstart gui/$(id -u)/dev.yeomoa.watchdog`로 즉시 재검사한다. 점검 기록이 갱신되지 않으면 사용자 로그인, 원격 SSH 호스트 키와 인증, Tailscale 연결, 작업 종료 코드를 확인한다. 비활성화는 `launchctl bootout gui/$(id -u)/dev.yeomoa.watchdog` 후 해당 사용자 LaunchAgents의 plist를 별도 위치로 옮긴다.
 
 아래 4180 빌드와 실행 예시는 격리 시험용이다. `npm start`는 이전 SQLite 서버를 실행하므로 실제 서비스 재접속에 사용하지 않는다.
 
