@@ -29,3 +29,6 @@ private/
 .ai-development-policy.json
 .ai-development-consent.local.md
 docs/architecture/spring-postgresql.json
+
+/test-results/
+/playwright-report/

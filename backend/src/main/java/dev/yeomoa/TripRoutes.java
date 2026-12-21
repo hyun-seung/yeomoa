@@ -1,0 +1,152 @@
+package dev.yeomoa;
+
+import static dev.yeomoa.ApiResponses.send;
+
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+import org.springframework.stereotype.Component;
+
+@Component
+final class TripRoutes {
+    private static final Pattern TRIP = Pattern.compile(
+        "/api/trips/([a-zA-Z0-9-]+)(?:/(tasks|members|invitations)(?:/([a-zA-Z0-9-]+))?)?");
+    private static final Pattern HISTORY = Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/history");
+
+    private final TripService trips;
+    private final PreparationService tasks;
+    private final HistoryService history;
+    private final AuthenticationService auth;
+    private final ApiRequests requests;
+    private final MutationService mutations;
+
+    TripRoutes(TripService trips, PreparationService tasks, HistoryService history,
+               AuthenticationService auth, ApiRequests requests, MutationService mutations) {
+        this.trips = trips;
+        this.tasks = tasks;
+        this.history = history;
+        this.auth = auth;
+        this.requests = requests;
+        this.mutations = mutations;
+    }
+
+    void handle(HttpServletRequest request, HttpServletResponse response, AuthenticationService.Session session)
+            throws IOException {
+        String path = request.getRequestURI();
+        String method = request.getMethod();
+        String actor = session.userId();
+        if (path.equals("/api/trips")) {
+            if (method.equals("GET")) {
+                send(response, 200, requests.read(session, () -> Map.of("trips", trips.list(actor))));
+            } else if (method.equals("POST")) {
+                Object raw = requests.body(request);
+                var input = trips.input(raw, false);
+                send(response, mutations.mutate(session, request.getHeader("Idempotency-Key"), method, path,
+                    raw, () -> {}, () -> trips.create(actor, input)), false);
+            } else throw DomainFailure.notFound();
+            return;
+        }
+        if (path.equals("/api/invitations/accept") && method.equals("POST")) {
+            Object raw = requests.body(request);
+            Object value = Input.object(raw, List.of("token")).get("token");
+            if (!(value instanceof String token) || !token.matches("[A-Za-z0-9_-]{43}")) {
+                throw DomainFailure.notFound();
+            }
+            send(response, mutations.mutate(session, request.getHeader("Idempotency-Key"), method, path, raw,
+                () -> trips.invitation(token, actor, true), () -> trips.accept(token, actor)), true);
+            return;
+        }
+        var changes = HISTORY.matcher(path);
+        if (changes.matches() && method.equals("GET")) {
+            send(response, 200, requests.read(session, () -> historyPage(request, changes.group(1), actor)));
+            return;
+        }
+        var match = TRIP.matcher(path);
+        if (!match.matches()) throw DomainFailure.notFound();
+        String trip = match.group(1), collection = match.group(2), id = match.group(3);
+        if (method.equals("GET")) {
+            send(response, 200, requests.read(session, () -> read(trip, actor, collection, id)));
+        } else {
+            send(response, write(request, session, trip, collection, id), false);
+        }
+    }
+
+    private Map<String, Object> historyPage(HttpServletRequest request, String trip, String actor) {
+        trips.member(trip, actor, "read", true);
+        for (var parameter : request.getParameterMap().entrySet()) {
+            if (!List.of("limit", "cursor").contains(parameter.getKey()) || parameter.getValue().length != 1) {
+                throw HistoryService.invalidPage();
+            }
+        }
+        return history.list(trip, actor, request.getParameter("limit"), request.getParameter("cursor"));
+    }
+
+    private Object read(String trip, String actor, String collection, String id) {
+        trips.member(trip, actor, "read", true);
+        if (collection == null) return Map.of("trip", trips.get(trip, actor));
+        if (collection.equals("members") && id == null) return Map.of("members", trips.members(trip, actor));
+        if (collection.equals("invitations") && id == null) {
+            return Map.of("invitations", trips.pendingInvitations(trip, actor));
+        }
+        if (collection.equals("tasks")) {
+            if (id == null) return tasks.list(trip, actor);
+            return Map.of("task", tasks.visible(tasks.get(trip, id, actor, "read", false, true)));
+        }
+        throw DomainFailure.notFound();
+    }
+
+    private MutationService.Reply write(HttpServletRequest request, AuthenticationService.Session session,
+                                        String trip, String collection, String id) throws IOException {
+        String actor = session.userId();
+        String method = request.getMethod();
+        String path = request.getRequestURI();
+        String key = request.getHeader("Idempotency-Key");
+
+        // Check access before reading the body. Recheck inside the transaction, including on replay.
+        boolean admin = "invitations".equals(collection) || "members".equals(collection);
+        trips.member(trip, actor, admin ? "admin" : "write", false);
+        if ("tasks".equals(collection) && id != null) tasks.get(trip, id, actor, "write", true, false);
+        Object raw = requests.body(request);
+        if (collection == null && method.equals("PUT")) {
+            return mutations.mutate(session, key, method, path, raw,
+                () -> trips.member(trip, actor, "write", true),
+                () -> trips.update(actor, trip, trips.input(raw, true)));
+        }
+        if ("tasks".equals(collection)) {
+            if (method.equals("POST") && id == null || method.equals("PUT") && id != null) {
+                return mutations.mutate(session, key, method, path, raw, () -> {
+                    trips.member(trip, actor, "write", false);
+                    if (id != null) tasks.get(trip, id, actor, "write", true, false);
+                }, () -> {
+                    var input = tasks.input(raw, id != null);
+                    tasks.authorize(trip, id, actor, input);
+                    return id == null ? tasks.create(trip, actor, input) : tasks.update(trip, id, actor, input);
+                });
+            }
+            if (method.equals("DELETE") && id != null) {
+                return mutations.mutate(session, key, method, path, raw,
+                    () -> tasks.authorize(trip, id, actor, null), () -> tasks.delete(trip, id, actor, raw));
+            }
+        }
+        if ("members".equals(collection) && id != null && method.equals("PUT")) {
+            return mutations.mutate(session, key, method, path, raw,
+                () -> trips.managedMember(trip, actor, id), () -> trips.changeMemberRole(trip, actor, id, raw));
+        }
+        if ("invitations".equals(collection)) {
+            if (method.equals("POST") && id == null) {
+                return mutations.mutate(session, key, method, path, raw,
+                    () -> trips.member(trip, actor, "admin", true), () -> trips.invite(trip, actor, raw, auth));
+            }
+            if (method.equals("DELETE") && id != null) {
+                return mutations.mutate(session, key, method, path, raw, () -> {
+                    trips.member(trip, actor, "admin", true);
+                    trips.managedInvitation(trip, id);
+                }, () -> trips.revokeInvitation(trip, id, raw));
+            }
+        }
+        throw DomainFailure.notFound();
+    }
+}

@@ -1,0 +1,58 @@
+package dev.yeomoa;
+
+import jakarta.servlet.http.*;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Objects;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.stereotype.Component;
+
+@Component
+final class StaticAssets {
+    void serve(String path, String method, HttpServletRequest request, HttpServletResponse response) throws IOException {
+        String resource = switch (path) {
+            case "/", "/index.html" -> "static/index.html";
+            case "/app.css" -> "static/app.css";
+            case "/presentation.js" -> "static/presentation.js";
+            case "/app.js" -> "static/app.js";
+            case "/maps.js" -> "static/maps.js";
+            case "/tokyo.webp" -> "static/tokyo.webp";
+            case "/sky.webp" -> "static/sky.webp";
+            case "/places.webp" -> "static/places.webp";
+            case "/assets/brand/yeomoa-icon.png" -> "static/assets/brand/yeomoa-icon.png";
+            default -> null;
+        };
+        if (resource == null || !List.of("GET", "HEAD").contains(method)) throw DomainFailure.notFound();
+
+        ClassPathResource file = new ClassPathResource(resource);
+        response.setHeader("Cache-Control", "no-store");
+        if (resource.endsWith(".html")) {
+            serveHtml(file, method, request, response);
+            return;
+        }
+        response.setContentType(resource.endsWith(".css") ? "text/css; charset=utf-8"
+            : resource.endsWith(".js") ? "text/javascript; charset=utf-8"
+            : resource.endsWith(".webp") ? "image/webp" : "image/png");
+        response.setContentLengthLong(file.contentLength());
+        if (!method.equals("HEAD")) {
+            try (InputStream input = file.getInputStream()) {
+                input.transferTo(response.getOutputStream());
+            }
+        }
+    }
+
+    private void serveHtml(ClassPathResource file, String method, HttpServletRequest request, HttpServletResponse response) throws IOException {
+        String nonce = Objects.toString(request.getAttribute("yeomoa.nonce"), "");
+        String html = file.getContentAsString(StandardCharsets.UTF_8)
+            .replace("<!--maps-script-->", "<script src=\"maps.js\" defer></script>");
+        if (!nonce.isEmpty()) {
+            html = html.replace("<script ", "<script nonce=\"" + nonce + "\" ")
+                .replace("</head>", "<style nonce=\"" + nonce + "\"></style></head>");
+        }
+        byte[] bytes = html.getBytes(StandardCharsets.UTF_8);
+        response.setContentType("text/html; charset=utf-8");
+        response.setContentLengthLong(bytes.length);
+        if (!method.equals("HEAD")) response.getOutputStream().write(bytes);
+    }
+}

@@ -9,6 +9,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const staticFiles = new Map([
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
   ['/index.html', ['public/index.html', 'text/html; charset=utf-8']],
+  ['/presentation.js', ['public/presentation.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['public/app.js', 'text/javascript; charset=utf-8']],
   ['/tokyo.webp', ['public/tokyo.webp', 'image/webp']],
   ['/sky.webp', ['public/sky.webp', 'image/webp']],

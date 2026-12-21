@@ -3,12 +3,20 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=26.13.0" },
+  "engines": {
+    "node": ">=26.13.0"
+  },
   "scripts": {
     "start": "node server/index.mjs",
-    "test": "node --test tests/*.test.mjs",
+    "test": "node --test --test-concurrency=1 tests/*.test.mjs",
     "spring:up": "docker compose --env-file .local/spring-candidate/compose.env up -d",
     "spring:stop": "docker compose --env-file .local/spring-candidate/compose.env stop -t 75 app",
-    "spring:health": "curl --fail --silent --output /dev/null http://127.0.0.1:4180/api/session"
+    "spring:health": "curl --fail --silent --output /dev/null http://127.0.0.1:4180/api/session",
+    "test:browser": "bash scripts/ci/verify.sh --browser-only",
+    "test:integration": "bash scripts/ci/verify.sh",
+    "verify": "npm test && npm run test:integration"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
   }
 }

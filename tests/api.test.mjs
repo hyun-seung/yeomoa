@@ -12,6 +12,9 @@ import {spawn} from 'node:child_process';
 import {createApp} from '../server/index.mjs';
 import {digest} from '../server/security.mjs';
 
+const presentation = await readFile(new URL('../public/presentation.js', import.meta.url), 'utf8');
+const client = presentation + '\n' + await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+
 async function fixture(t) {
   const directory = await mkdtemp(pathJoin(tmpdir(), 'yeomoa-test-'));
   const dbPath = pathJoin(directory, 'test.sqlite');
@@ -291,7 +294,13 @@ test('allowlisted static paths, traversal protection, security headers and reque
   assert.equal(index.status,200);
   assert.match(index.headers.get('content-security-policy'),/frame-ancestors 'none'/);
   assert.equal(index.headers.get('referrer-policy'),'no-referrer');
-  assert.match(await index.text(),/Yeomoa/);
+  const html = await index.text();
+  assert.match(html,/Yeomoa/);
+  assert.match(html, /src="presentation\.js"[^]*src="app\.js"/);
+  const helpers = await fetch(f.origin + '/presentation.js');
+  assert.match(helpers.headers.get('content-type'), /^text\/javascript/);
+  assert.equal(await helpers.text(), presentation);
+  assert.equal((await fetch(f.origin + '/public/presentation.js')).status, 404);
   for (const name of ['tokyo','sky','places']) {
     const path=`/${name}.webp`;
     const expected=await readFile(new URL(`../public/${name}.webp`,import.meta.url));
@@ -379,7 +388,7 @@ test('authentication attempts are bounded before expensive password work', async
 
 // Exercise the shipped dialog handlers with a deferred list request, without a browser or real links.
 async function invitationDialogFixture() {
-  const source=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
+  const source=client;
   const control=()=>({dataset:{},disabled:false,classList:{toggle(){}},focus(){this.focused=true;}});
   const submit=control(),refresh=control(),input=control(),error={},status={};
   const result={dataset:{},hidden:true,replaceChildren(){this.innerHTML='';},insertAdjacentHTML(){},
@@ -463,23 +472,22 @@ test('initial and refresh reads finish before creation, with no dropped rows or 
 });
 
 test('home bookings use each local calendar and resolved zones, keep unknown times, and exclude cancellation',async()=>{
-  const source=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
   const maps=await readFile(new URL('../public/maps.js',import.meta.url),'utf8');
   const fixed=Date.parse('2026-12-19T00:30:00Z');
   class Clock extends Date {constructor(...args){super(...(args.length?args:[fixed]));}static now(){return fixed;}}
-  const element={addEventListener(){}};
-  const context={Date:Clock,Intl,URL,window:{addEventListener(){}},document:{querySelector:()=>element,addEventListener(){}},location:{hash:''}};
-  const result=runInNewContext(maps+'\n'+source.replace('void start();','')+`
-    state.reservations=[
+  const context={Date:Clock,Intl,URL};
+  const result=runInNewContext(maps+'\n'+presentation+`
+    const {upcomingReservations, prettyDate} = YeomoaPresentation;
+    const reservations=[
       {id:'la-today',bookingStatus:'confirmed',startLocal:'2026-12-18T18:00',startZone:'America/Los_Angeles'},
       {id:'tokyo-today',bookingStatus:'confirmed',startLocal:'2026-12-19T10:00',startZone:'Asia/Tokyo'},
       {id:'tokyo-past',bookingStatus:'confirmed',startLocal:'2026-12-18T23:59',startZone:'Asia/Tokyo'},
       {id:'cancelled',bookingStatus:'cancelled',startLocal:'2026-12-19T00:01',startZone:'UTC'},
       {id:'undecided',bookingStatus:'pending',startLocal:null,startZone:null}
     ];
-    const ordered=upcomingReservations().map(row=>row.id);
-    state.reservations=[{id:'unsupported',bookingStatus:'pending',startLocal:'2026-12-18T10:00',startZone:'SystemV/EST5'}];
-    ({ordered,unsupported:upcomingReservations().map(row=>row.id),yearOne:prettyDate('0001-01-01',true)})
+    const ordered=upcomingReservations(reservations, YeomoaMaps.uniqueInstant).map(row=>row.id);
+    const other=[{id:'unsupported',bookingStatus:'pending',startLocal:'2026-12-18T10:00',startZone:'SystemV/EST5'}];
+    ({ordered,unsupported:upcomingReservations(other, YeomoaMaps.uniqueInstant).map(row=>row.id),yearOne:prettyDate('0001-01-01',true)})
   `,context);
   assert.deepEqual(Array.from(result.ordered),['tokyo-today','la-today','undecided']);
   assert.deepEqual(Array.from(result.unsupported),['unsupported']);
@@ -488,7 +496,7 @@ test('home bookings use each local calendar and resolved zones, keep unknown tim
 
 // Exercise the real XHR, permission refresh, queue and delete handlers without a live account.
 async function attachmentRoleFixture() {
-  const source=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
+  const source=client;
   const submit={disabled:false,dataset:{},classList:{toggle(){}}};
   const error={}, list={contains:()=>false};
   const form={id:'file-delete-form',isConnected:true,dataset:{tripId:'t',reservationId:'r',fileId:'f',version:'1'},

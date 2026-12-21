@@ -35,11 +35,16 @@ test('completion excludes N/A and stays finite when there is no denominator', ()
   assert.deepEqual(completion([{status:'done'},{status:'na'}]), {done:1,total:1,percent:100});
 });
 
-const clientSource=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
-const historyContext=vm.createContext({});
-vm.runInContext(clientSource.slice(0,clientSource.indexOf('const statusNames'))+
-  clientSource.slice(clientSource.indexOf('const historyActions='),clientSource.indexOf('function renderHistory(')),historyContext);
-const historyRow=event=>historyContext.historyRow(event);
+const {historyRow, tripDates, departure} = vm.runInNewContext(
+  readFileSync(new URL('../public/presentation.js', import.meta.url),'utf8') + '\nYeomoaPresentation'
+);
+
+test('ticket dates keep leap days, cross-year nights and undecided trips', () => {
+  assert.match(tripDates({startDate:'2028-02-28',endDate:'2028-03-01'}), /2박 3일/);
+  assert.match(tripDates({startDate:'2028-12-31',endDate:'2029-01-01'}), /2029.*1박 2일/);
+  assert.equal(tripDates({}), '날짜 미정');
+  assert.equal(departure(null).label, '날짜 미정');
+});
 
 test('history distinguishes booking, payment, moves, day order and neutral deleted labels without values', () => {
   const base={id:'9007199254740999',occurredAt:'2026-12-21T02:03:04.567Z',actor:{displayName:'하린'},subject:{kind:'reservation',labelState:'current',label:'숙소'}};

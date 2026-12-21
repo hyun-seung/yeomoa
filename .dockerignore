@@ -1,0 +1,5 @@
+**
+!backend/pom.xml
+!backend/src/main/**
+!assets/brand/yeomoa-icon.png
+!public/*

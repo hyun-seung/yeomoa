@@ -47,7 +47,7 @@ http {
             rewrite ^/yeomoa(/api/.*)$ $1 break;
             proxy_pass http://$backend;
         }
-        location ~ ^/(index\.html|app\.js|maps\.js|app\.css|tokyo\.webp|sky\.webp|places\.webp|assets/brand/yeomoa-icon\.png)?$ {
+        location ~ ^/(index\.html|app\.js|presentation\.js|maps\.js|app\.css|tokyo\.webp|sky\.webp|places\.webp|assets/brand/yeomoa-icon\.png)?$ {
             sub_filter_once off;
             sub_filter_types application/javascript text/javascript;
             sub_filter '/api/' '/yeomoa/api/';

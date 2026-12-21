@@ -37,6 +37,7 @@ class ApiIntegrationTest {
     @Autowired FileStorage storage;
     @Autowired MutationService mutations;
     @Autowired PreparationService tasks;
+    @Autowired StaticAssets assets;
     @Autowired LegacyImport importer;
     @Autowired @org.springframework.beans.factory.annotation.Qualifier("security") org.springframework.boot.web.servlet.FilterRegistrationBean<?> admission;
     final JsonMapper json=JsonMapper.builder().build();
@@ -90,6 +91,79 @@ class ApiIntegrationTest {
             assertEquals(404,c.write("POST",path,Map.of()).status());
         }
         for(String path:List.of("/preview/v3/tokyo.webp","/public/tokyo.webp","/unknown.webp","/tokyo.webp/extra","/sky.webp.bak","/docs/operations.md"))assertEquals(404,c.get(path).status());
+    }
+    @Test void presentationAndOtherPublicAssetsKeepExactBytesMimeAndHeadAndRejectUnlistedPaths() throws Exception {
+        Client c=new Client();
+        Map<String,String> types=Map.of("/presentation.js","text/javascript;charset=utf-8",
+            "/app.js","text/javascript;charset=utf-8","/maps.js","text/javascript;charset=utf-8",
+            "/app.css","text/css;charset=utf-8","/assets/brand/yeomoa-icon.png","image/png");
+        for(var asset:types.entrySet()) {
+            byte[] expected=new org.springframework.core.io.ClassPathResource("static"+asset.getKey()).getContentAsByteArray();
+            Result get=c.get(asset.getKey()),head=c.call("HEAD",asset.getKey(),null,null,Map.of());
+            assertArrayEquals(expected,get.bytes());assertEquals(0,head.bytes().length);
+            for(Result response:List.of(get,head)) {
+                assertEquals(200,response.status());
+                assertEquals(asset.getValue(),response.headers().firstValue("content-type").orElseThrow());
+                assertEquals(Integer.toString(expected.length),response.headers().firstValue("content-length").orElseThrow());
+                assertEquals("no-store",response.headers().firstValue("cache-control").orElseThrow());
+                assertEquals("nosniff",response.headers().firstValue("x-content-type-options").orElseThrow());
+            }
+        }
+        for(String method:List.of("POST","PUT","PATCH","DELETE")) {
+            Result rejected=c.write(method,"/presentation.js",Map.of());
+            assertEquals(404,rejected.status());assertEquals("NOT_FOUND",rejected.item("error").get("code"));
+        }
+        for(String path:List.of("/public/presentation.js","/static/presentation.js","/preview/presentation.js",
+                "/presentation.js/extra","/presentation.js.bak","/Presentation.js","/ApiController.java")) {
+            Result rejected=c.get(path),head=c.call("HEAD",path,null,null,Map.of());
+            assertEquals(404,rejected.status());assertEquals("NOT_FOUND",rejected.item("error").get("code"));
+            assertEquals(404,head.status());assertEquals(0,head.bytes().length);
+        }
+    }
+    @Test void documentsLoadPresentationBeforeAppAndPreserveOptionalNonceOnGetAndHead() throws Exception {
+        Client c=new Client();
+        for(String path:List.of("/","/index.html")) {
+            Result get=c.get(path),head=c.call("HEAD",path,null,null,Map.of());
+            String html=new String(get.bytes(),StandardCharsets.UTF_8);
+            assertEquals(200,get.status());assertEquals(200,head.status());assertEquals(0,head.bytes().length);
+            assertEquals("text/html;charset=utf-8",get.headers().firstValue("content-type").orElseThrow());
+            assertEquals(Integer.toString(get.bytes().length),head.headers().firstValue("content-length").orElseThrow());
+            assertFalse(html.contains("<!--maps-script-->"));assertFalse(html.contains("nonce="));
+            assertTrue(html.contains("<script src=\"maps.js\" defer></script>"));
+            String presentation="<script src=\"presentation.js\" defer></script>",app="<script src=\"app.js\" defer></script>";
+            assertTrue(html.contains(presentation));assertTrue(html.contains(app));
+            assertTrue(html.indexOf(presentation)<html.indexOf(app));
+        }
+        var settings=new WebConfiguration.MapsSettings(true,"synthetic_browser_value_only","0123456789abcdef",true,"https://example.com/terms","https://example.com/privacy");
+        var filter=new WebConfiguration.Admission(auth,storage,settings);
+        for(String path:List.of("/","/index.html")) {
+            int renderedLength=0;
+            for(String method:List.of("GET","HEAD")) {
+                var request=new org.springframework.mock.web.MockHttpServletRequest(method,path);request.addHeader("Host","localhost");
+                var response=new org.springframework.mock.web.MockHttpServletResponse();
+                filter.doFilter(request,response,(input,output)->assets.serve(path,method,request,response));
+                String nonce=(String)request.getAttribute("yeomoa.nonce");
+                assertNotNull(nonce);assertFalse(nonce.isEmpty());
+                assertTrue(response.getHeader("Content-Security-Policy").contains("'nonce-"+nonce+"'"));
+                assertEquals("no-store",response.getHeader("Cache-Control"));
+                assertEquals(org.springframework.http.MediaType.parseMediaType("text/html;charset=utf-8"),
+                    org.springframework.http.MediaType.parseMediaType(response.getContentType()));
+                if(method.equals("HEAD")) {
+                    assertEquals(0,response.getContentAsByteArray().length);
+                    assertEquals(renderedLength,response.getContentLengthLong());
+                }
+                else {
+                    renderedLength=response.getContentAsByteArray().length;
+                    assertEquals(renderedLength,response.getContentLengthLong());
+                    String html=response.getContentAsString();
+                    assertTrue(html.contains("<style nonce=\""+nonce+"\"></style>"));
+                    List<String> scripts=new ArrayList<>();
+                    var matcher=java.util.regex.Pattern.compile("<script nonce=\"([^\"]+)\" src=\"([^\"]+)\" defer></script>").matcher(html);
+                    while(matcher.find()) {assertEquals(nonce,matcher.group(1));scripts.add(matcher.group(2));}
+                    assertEquals(List.of("maps.js","presentation.js","app.js"),scripts);
+                }
+            }
+        }
     }
     Client actor(String role,String trip) throws Exception {
         Client c=new Client();c.id=Sql.id();String raw=auth.token();c.cookie="yeomoa_session="+raw;c.csrf=auth.token();
@@ -327,8 +401,15 @@ class ApiIntegrationTest {
     }
     @Test void jsonEmptyMalformedChunkedSizeAbortAndOneAdmission() throws Exception {
         Client c=actor(null,null);WebConfiguration.Admission filter=(WebConfiguration.Admission)admission.getFilter();
-        for(String raw:List.of("","{","{} {}"))assertEquals(400,c.call("POST","/api/trips",raw.getBytes(StandardCharsets.UTF_8),Sql.id(),Map.of("Content-Type","application/json")).status());
+        for(String raw:List.of("","{","{} {}")) {
+            Result invalid=c.call("POST","/api/trips",raw.getBytes(StandardCharsets.UTF_8),Sql.id(),Map.of("Content-Type","application/json"));
+            assertEquals(400,invalid.status());assertEquals("INVALID_JSON",invalid.item("error").get("code"));
+        }
+        Result wrongType=c.call("POST","/api/trips",tripBody,Sql.id(),Map.of("Content-Type","text/plain"));
+        assertEquals(415,wrongType.status());assertEquals("JSON_REQUIRED",wrongType.item("error").get("code"));
         byte[] oversized=new byte[16385];Arrays.fill(oversized,(byte)' ');
+        Result knownSize=c.call("POST","/api/trips",oversized,Sql.id(),Map.of("Content-Type","application/json"));
+        assertEquals(413,knownSize.status());assertEquals("BODY_TOO_LARGE",knownSize.item("error").get("code"));
         HttpRequest request=HttpRequest.newBuilder(URI.create(origin()+"/api/trips")).header("Origin",origin()).header("Cookie",c.cookie).header("X-CSRF-Token",c.csrf).header("Idempotency-Key",Sql.id()).header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofInputStream(()->new ByteArrayInputStream(oversized))).build();
         assertEquals(413,c.http.send(request,HttpResponse.BodyHandlers.discarding()).statusCode());
         CountDownLatch reading=new CountDownLatch(1);storage.hook=p->{if(p.equals("jsonInput"))reading.countDown();};
