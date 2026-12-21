@@ -16,7 +16,14 @@ final class StaticAssets {
             case "/app.css" -> "static/app.css";
             case "/presentation.js" -> "static/presentation.js";
             case "/app.js" -> "static/app.js";
+            case "/atlas.html" -> "static/atlas.html";
+            case "/atlas.css" -> "static/atlas.css";
+            case "/atlas.js" -> "static/atlas.js";
+            case "/atlas-geo.js" -> "static/atlas-geo.js";
             case "/maps.js" -> "static/maps.js";
+            case "/offline.html" -> "static/offline.html";
+            case "/offline.js" -> "static/offline.js";
+            case "/sw.js" -> "static/sw.js";
             case "/tokyo.webp" -> "static/tokyo.webp";
             case "/sky.webp" -> "static/sky.webp";
             case "/places.webp" -> "static/places.webp";

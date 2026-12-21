@@ -49,6 +49,8 @@ test('여행 생성, 준비 저장, 예약 및 일정 변경 이력', async ({ p
   await expect(page.locator('dialog[open]')).toHaveCount(0);
   await tab('home');
   await action('people');
+  await expect(page.locator('.member-roles [role="status"]')).toContainText('현재 권한');
+  await expect(page.locator('.invitation-status')).toContainText('최신 목록');
   await page.route('**/history?*', route => route.fulfill({ status: 503, json: {} }), { times: 1 });
   await action('open-history');
   await expect(page.locator('.history-status')).toContainText('불러오지 못했어요');

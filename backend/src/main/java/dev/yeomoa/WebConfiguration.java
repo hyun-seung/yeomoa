@@ -80,11 +80,11 @@ public class WebConfiguration {
             HttpServletRequest request=(HttpServletRequest)input;HttpServletResponse response=(HttpServletResponse)output;
             request.setAttribute("yeomoa.response",response);
             response.setHeader("X-Content-Type-Options","nosniff");response.setHeader("Referrer-Policy","no-referrer");response.setHeader("X-Frame-Options","DENY");
-            response.setHeader("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; frame-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+            response.setHeader("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
             if(maps.ready() && List.of("/","/index.html").contains(request.getRequestURI()) && List.of("GET","HEAD").contains(request.getMethod())) {
                 String nonce=Base64.getEncoder().encodeToString(java.security.SecureRandom.getSeed(24));request.setAttribute("yeomoa.nonce",nonce);
                 response.setHeader("Referrer-Policy","strict-origin");
-                response.setHeader("Content-Security-Policy","default-src 'self'; script-src 'self' 'nonce-"+nonce+"' https://maps.googleapis.com https://maps.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' https://*.googleapis.com https://*.gstatic.com https://*.google.com https://*.googleusercontent.com data:; connect-src 'self' https://*.googleapis.com https://*.gstatic.com https://*.google.com; font-src 'self' https://fonts.gstatic.com; worker-src blob:; frame-src 'self' https://*.google.com; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+                response.setHeader("Content-Security-Policy","default-src 'self'; script-src 'self' 'nonce-"+nonce+"' https://maps.googleapis.com https://maps.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' blob: https://*.googleapis.com https://*.gstatic.com https://*.google.com https://*.googleusercontent.com data:; connect-src 'self' https://*.googleapis.com https://*.gstatic.com https://*.google.com; font-src 'self' https://fonts.gstatic.com; worker-src 'self' blob:; frame-src 'self' blob: https://*.google.com; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
             }
             boolean contentOwned=false;
             RequestBudget budget=(RequestBudget)request.getAttribute(RequestBudget.ATTRIBUTE);

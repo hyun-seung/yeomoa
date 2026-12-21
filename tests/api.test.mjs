@@ -301,6 +301,13 @@ test('allowlisted static paths, traversal protection, security headers and reque
   assert.match(helpers.headers.get('content-type'), /^text\/javascript/);
   assert.equal(await helpers.text(), presentation);
   assert.equal((await fetch(f.origin + '/public/presentation.js')).status, 404);
+  for(const path of ['/offline.html','/offline.js','/sw.js']) {
+    const response=await fetch(f.origin+path), head=await fetch(f.origin+path,{method:'HEAD'});
+    assert.equal(response.status,200);assert.equal(head.status,200);
+    assert.equal((await head.arrayBuffer()).byteLength,0);
+    assert.equal(response.headers.get('cache-control'),'no-store');
+    assert.equal((await fetch(f.origin+path,{method:'POST'})).status,404);
+  }
   for (const name of ['tokyo','sky','places']) {
     const path=`/${name}.webp`;
     const expected=await readFile(new URL(`../public/${name}.webp`,import.meta.url));

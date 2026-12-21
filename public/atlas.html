@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#09634f">
+  <meta name="robots" content="noindex">
+  <title>여행 지도 · Yeomoa</title>
+  <link rel="icon" href="/assets/brand/yeomoa-icon.png">
+  <link rel="stylesheet" href="atlas.css">
+  <script defer src="atlas-geo.js"></script>
+  <script defer src="atlas.js"></script>
+</head>
+<body>
+<header><div class="bar">
+  <a class="brand" href="/#trips" aria-label="Yeomoa 내 여행"><svg viewBox="0 0 40 40" width="35" height="35" aria-hidden="true"><rect width="40" height="40" rx="13" fill="currentColor"/><path d="M6.8 19 32 7.6l-8.2 25-5.7-10.2L28 12l-12.3 8.9Z" fill="white"/><path d="m17.8 24.5-3.3 6 .2-8.3Z" fill="#bdf0d9"/></svg>Yeomoa</a>
+  <nav aria-label="지도 보기">
+    <button data-act="route"><i data-icon="map"></i>여행 동선</button>
+    <button data-act="past"><i data-icon="globe"></i>내 여행 기록</button>
+  </nav>
+  <div class="tools"><a id="back" href="/#trips">내 여행으로</a></div>
+</div></header>
+<section id="status" role="status">여행 지도를 불러오는 중이에요.</section>
+<main hidden>
+  <div id="intro"></div>
+  <section class="canvas" aria-label="여행 지도">
+    <div id="map" tabindex="0" aria-label="방향키로 이동, 더하기와 빼기 키로 확대·축소">
+      <svg id="paper" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"></svg>
+      <div id="points"></div>
+    </div>
+    <div id="key"></div>
+    <div class="zoom">
+      <button data-act="in" aria-label="지도 확대" title="확대"><i data-icon="plus"></i></button>
+      <button data-act="out" aria-label="지도 축소" title="축소"><i data-icon="minus"></i></button>
+      <button data-act="fit" aria-label="지도 전체 보기" title="전체 보기"><i data-icon="fit"></i></button>
+    </div>
+    <div id="info"></div>
+    <div class="source">Natural Earth</div>
+  </section>
+  <section id="panel" aria-label="지도 목록"></section>
+</main>
+<footer>나만 볼 수 있는 방문 기록이에요. 지도는 대략적인 위치와 방문 순서를 보여 줍니다.</footer>
+<dialog aria-labelledby="pick-title"><div id="picker"></div></dialog>
+<p id="announce" role="status" aria-live="polite"></p>
+</body>
+</html>

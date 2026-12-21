@@ -66,6 +66,7 @@ async function api(path, {method='GET', body, key, signal} = {}) {
   try { data = await response.json(); }
   catch { throw Object.assign(new Error('응답을 확인하지 못했어요. 같은 입력으로 다시 시도해 주세요.'), {code:'NETWORK'}); }
   if (!response.ok) {
+    if(identity===identityId&&view===loadId&&[401,403,404].includes(response.status)&&/\/trips\/[a-zA-Z0-9-]+$/.test(path)) void globalThis.YeomoaOffline?.clear().catch(()=>{});
     if (identity===identityId && view===loadId && (method!=='GET' || path!==`/api/trips/${state.trip?.id}`)) {
       handlePermissionDenial(path,data.error?.code);
     }
@@ -80,7 +81,12 @@ function intentKey(context, path, method, body) {
   return intents.get(context).key;
 }
 
-function clearIdentity() {
+async function clearOfflineData() {
+  try { await globalThis.YeomoaOffline?.clear(); }
+  catch { toast('기기 저장본을 지우지 못했어요. 브라우저 사이트 데이터를 삭제해 주세요.'); }
+}
+function clearIdentity(purge=true) {
+  if(purge)void clearOfflineData();
   discardHistory();
   closeMap();
   stopUpload();
@@ -131,6 +137,11 @@ function renderShell() {
   profile.hidden=!state.user;
   profile.setAttribute('aria-label', `${state.user?.displayName || ''} · 내 계정`);
   profile.innerHTML=state.user ? `<span class="avatar">${esc(Array.from(state.user.displayName)[0])}</span>${icon('down')}` : '';
+  let offlineLink=document.querySelector('#save-offline-trip');
+  if(!offlineLink){offlineLink=document.createElement('a');offlineLink.id='save-offline-trip';offlineLink.className='secondary';profile.before(offlineLink);}
+  offlineLink.hidden=!trip;
+  offlineLink.href=trip?'/offline.html#save/'+trip.id:'/offline.html';
+  offlineLink.textContent='기기에 저장';
 }
 
 function renderAuth() {
@@ -143,9 +154,15 @@ function renderAuth() {
       <p class="form-error" role="alert"></p><div class="dialog-actions"><button class="primary" type="submit">${register ? '가입하고 시작하기' : '로그인'}</button>${button('auth-switch', register ? '로그인으로' : '계정 만들기', 'secondary')}</div></form></section>`;
 }
 
+function atlasLink(trip) {
+  if(!state.atlasEnabled)return '';
+  const href=trip?'atlas.html#trip/'+encodeURIComponent(trip.id):'atlas.html#world';
+  return `<a class="atlas-link" href="${href}">${icon('map')} ${trip?'여행 동선과 내 방문 기록':'내 여행 기록 지도'} ${icon('arrow')}</a>`;
+}
+
 function renderTrips() {
   content.innerHTML = `<section class="product-intro"><span class="eyebrow">LESS PLANNING. MORE TRAVEL.</span><h1>여행 준비부터 일정까지,<br><em>한곳에서 가볍게.</em></h1><p>${esc(state.user.displayName)}님, 다음 여행은 어디로 떠나나요?<br>날짜가 정해지지 않아도 준비를 시작할 수 있어요.</p></section>
-    <div class="section-heading trips-heading"><h2>나의 여행</h2>${button('create-trip', icon('plus') + '여행 만들기')}</div>
+    ${atlasLink()}<div class="section-heading trips-heading"><h2>나의 여행</h2>${button('create-trip', icon('plus') + '여행 만들기')}</div>
     ${state.trips.length ? `<div class="trip-grid">${state.trips.map(trip => `<a class="trip-card" href="#trip/${esc(trip.id)}/home"><div class="trip-cover"><span>${esc(trip.destination)}</span><strong>GO.</strong><span class="cover-orbit" aria-hidden="true">${icon('plane')}</span></div><div class="trip-info"><h3>${esc(trip.name)}</h3><p>${esc(dateRange(trip))}</p><span class="trip-card-link">여행 열기 ${icon('arrow')}</span></div></a>`).join('')}</div>` : empty('아직 여행이 없어요.', '첫 여행의 이름과 목적지를 정해 보세요.')}<p class="hint">같은 서버에 접속한 동행자와 여행 정보를 함께 확인해요.</p>`;
 }
 
@@ -202,7 +219,7 @@ function renderTrip() {
     return;
   }
   const bookings=upcomingReservations(state.reservations, globalThis.YeomoaMaps?.uniqueInstant), bookingsReady=state.resources.reservations?.status==='ready';
-  content.innerHTML=readOnly+ticket()+`<div class="columns"><section class="panel">${section('prep','출발 전 할 일')}${ready?progressBlock():''}${taskList}${canWrite()?button('add-task',icon('plus')+'할 일 추가','add'):`<a class="add" href="${tripHref('prep')}">준비 전체 보기 ${icon('right')}</a>`}</section><section class="panel">${section('bookings','다가오는 예약')}<div class="bookings">${resourceMessage('reservations','예약')}${bookingsReady?(bookings.length?bookings.map(bookingRow).join(''):empty('다가오는 예약이 없어요.','예약의 현지 날짜와 취소 상태를 기준으로 보여드려요.')):''}</div>${state.itineraryEnabled?`<a class="add" href="${tripHref('schedule')}" data-first-day="true">${icon('schedule')}첫날 일정 보기 ${icon('right')}</a>`:`<a class="add" href="${tripHref('bookings')}">예약 전체 보기 ${icon('right')}</a>`}</section></div>`+(state.placesEnabled?`<section class="saved">${section('map','저장한 장소',state.resources.places?.status==='ready'?state.places.length:'')}${resourceMessage('places','장소')}${state.resources.places?.status==='ready'?(state.places.length?`<div class="gallery">${state.places.slice(0,4).map(homePlace).join('')}</div>`:empty('첫 장소를 모아 보세요.','이름만 적어도 저장할 수 있어요.',`<a class="text-link" href="${tripHref('map')}">장소 열기 ${icon('right')}</a>`)):''}</section>`:'');
+  content.innerHTML=readOnly+ticket()+atlasLink(state.trip)+`<div class="columns"><section class="panel">${section('prep','출발 전 할 일')}${ready?progressBlock():''}${taskList}${canWrite()?button('add-task',icon('plus')+'할 일 추가','add'):`<a class="add" href="${tripHref('prep')}">준비 전체 보기 ${icon('right')}</a>`}</section><section class="panel">${section('bookings','다가오는 예약')}<div class="bookings">${resourceMessage('reservations','예약')}${bookingsReady?(bookings.length?bookings.map(bookingRow).join(''):empty('다가오는 예약이 없어요.','예약의 현지 날짜와 취소 상태를 기준으로 보여드려요.')):''}</div>${state.itineraryEnabled?`<a class="add" href="${tripHref('schedule')}" data-first-day="true">${icon('schedule')}첫날 일정 보기 ${icon('right')}</a>`:`<a class="add" href="${tripHref('bookings')}">예약 전체 보기 ${icon('right')}</a>`}</section></div>`+(state.placesEnabled?`<section class="saved">${section('map','저장한 장소',state.resources.places?.status==='ready'?state.places.length:'')}${resourceMessage('places','장소')}${state.resources.places?.status==='ready'?(state.places.length?`<div class="gallery">${state.places.slice(0,4).map(homePlace).join('')}</div>`:empty('첫 장소를 모아 보세요.','이름만 적어도 저장할 수 있어요.',`<a class="text-link" href="${tripHref('map')}">장소 열기 ${icon('right')}</a>`)):''}</section>`:'');
 }
 
 function renderPlaces() {
@@ -210,6 +227,7 @@ function renderPlaces() {
   if(state.itinerary)chooseInitialDay();
   const pending=[...pendingPlaceWrites].filter(([context])=>context.startsWith(`place:${state.trip.id}:`));
   content.innerHTML=heading('YOUR PLACES','가고 싶은 곳부터 모아요.','날짜가 미정이어도 함께 모아두세요.',canWrite()?button('add-place',icon('plus')+'장소 추가'):'')+
+    atlasLink(state.trip)+
     (!canWrite()?'<p class="notice">열람 권한이에요. 장소를 볼 수 있으며 추가·수정·삭제는 할 수 없어요.</p>':'')+
     (pending.length?`<div class="notice"><p>결과를 확인하지 못한 요청이 있어요. 같은 요청으로 다시 확인해 주세요.</p>${pending.map(([context,request])=>`<button type="button" class="secondary" data-action="resume-place" data-id="${esc(context.split(':').at(-1))}">${esc(request.draft.name)} · 결과 확인</button>`).join('')}</div>`:'')+
     (state.mapsEnabled&&state.itinerary?`<section class="maps-day"><label>길찾기할 날짜<input id="maps-day" type="date" min="0001-01-01" max="9999-12-31" required value="${selectedDay}"></label><a class="text-link" href="${tripHref('schedule')}">같은 날짜의 일정으로 ${icon('arrow')}</a></section>${YeomoaMaps.routeHtml(YeomoaMaps.dayRoute(state.itinerary.entries,state.places,selectedDay,routeMode),selectedDay,routeMode)}`:'')+
@@ -342,6 +360,7 @@ function renderSchedule() {
   const known=itineraryDays();
   const endpointLabel=(row,edge)=>row.type==='flight'?(edge==='start'?'출발':'도착'):edge==='start'?'시작':'종료';
   content.innerHTML=heading('A DAY, WELL PLANNED','하루의 동선을 한눈에.','고정된 예약과 직접 정한 하루의 순서를 확인하세요.',canWrite()?button('add-plan',icon('plus')+'일정 추가'):'')+
+    atlasLink(state.trip)+
     (!canWrite()?'<p class="notice">열람 권한이에요. 일정과 예약을 볼 수 있으며 변경은 할 수 없어요.</p>':'')+
     (pending?`<div class="notice"><p>결과를 확인하지 못한 일정 요청이 있어요. 같은 요청을 다시 확인해 주세요.</p>${button('resume-plan','저장 결과 확인','secondary')}</div>`:'')+
     `<section class="date-navigation" aria-label="일정 날짜 선택"><div class="date-controls"><button class="secondary" type="button" data-action="previous-day" ${!shiftDay(selectedDay,-1)?'disabled':''} aria-label="이전 날짜">←</button><label>날짜 선택<input id="itinerary-day" type="date" min="0001-01-01" max="9999-12-31" value="${selectedDay}" required></label><button class="secondary" type="button" data-action="next-day" ${!shiftDay(selectedDay,1)?'disabled':''} aria-label="다음 날짜">→</button>${known.length?`<label>일정·예약 있는 날짜<select id="itinerary-known-day"><option value="">날짜로 바로 이동</option>${known.map(day=>`<option value="${day}">${day}${state.trip.startDate&&(day<state.trip.startDate||day>state.trip.endDate)?' · 여행 기간 밖':''}</option>`).join('')}</select></label>`:''}</div><div class="day-tabs" aria-label="선택일 앞뒤 날짜">${nearby.map(day=>`<button class="day-tab" type="button" data-action="select-day" data-day="${day}" aria-pressed="${day===selectedDay}"><small>${day.slice(0,4)}</small><strong>${day.slice(5).replace('-','.')}<span>${['일','월','화','수','목','금','토'][new Date(day+'T12:00:00Z').getUTCDay()]}</span></strong></button>`).join('')}</div></section>`+
@@ -816,6 +835,7 @@ function renderHistory(context,focusAction) {
   }
 }
 function historyAccessLost() {
+  void clearOfflineData();
   const trip=state.trip?.id;
   discardHistory();stopUpload();closeMap();
   if(dialog.open)dialog.close();
@@ -1208,7 +1228,8 @@ async function submitAuth(form) {
     const session = await api('/api/session');
     state.csrf = session.csrf;
     const data = await api(registration ? '/api/register' : '/api/login', {method:'POST', body});
-    clearIdentity();
+    await clearOfflineData();
+    clearIdentity(false);
     state.user = data.user;
     state.csrf = data.csrf;
     state.placesEnabled=data.features?.places===true;
@@ -1217,6 +1238,7 @@ async function submitAuth(form) {
     state.invitationManagementEnabled=data.features?.invitationManagement===true;
     state.memberRolesEnabled=data.features?.memberRoles===true;
     state.historyEnabled=data.features?.history===true;
+    state.atlasEnabled=data.features?.atlas===true;
     restoreItineraryWrites();
     restorePlaceWrites();
     authMode = 'login';
@@ -1467,8 +1489,9 @@ document.addEventListener('click', async event => {
   if (action === 'logout') {
     target.disabled = true;
     try {
+      await clearOfflineData();
       await api('/api/logout', {method:'POST', body:{}});
-      clearIdentity();
+      clearIdentity(false);
       authNotice = '로그아웃했어요.';
       if (dialog.open) dialog.close();
       location.hash = 'trips';
@@ -1482,6 +1505,7 @@ async function start() {
   try {
     const data = await api('/api/session');
     state.user = data.user;
+    if(!data.user)await clearOfflineData();
     state.csrf = data.csrf;
     state.placesEnabled=data.features?.places===true;
     state.itineraryEnabled=data.features?.itinerary===true;
@@ -1489,6 +1513,7 @@ async function start() {
     state.invitationManagementEnabled=data.features?.invitationManagement===true;
     state.memberRolesEnabled=data.features?.memberRoles===true;
     state.historyEnabled=data.features?.history===true;
+    state.atlasEnabled=data.features?.atlas===true;
     restoreItineraryWrites();
     restorePlaceWrites();
     await loadView();

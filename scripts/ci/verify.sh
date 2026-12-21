@@ -9,9 +9,15 @@ db=$name-db
 app=$name-app
 runner=$name-runner
 cleanup() {
-  docker rm -fv "$runner" "$app" "$db" >/dev/null 2>&1 || true
-  docker network rm "$name" >/dev/null 2>&1 || true
-  docker image rm "$name:local" >/dev/null 2>&1 || true
+  # A busy shared Docker daemon must not hold an otherwise finished run open.
+  node --input-type=module -e '
+    import {spawnSync} from "node:child_process";
+    const [runner,app,db,name] = process.argv.slice(1);
+    for (const args of [["rm","-fv",runner,app,db],["network","rm",name],["image","rm",name+":local"]]) {
+      const result=spawnSync("docker",args,{timeout:15000,killSignal:"SIGKILL",encoding:"utf8"});
+      if(result.error || result.status!==0 && !/No such (container|network|image)|not found/i.test(result.stderr||""))process.stderr.write("Cleanup pending for disposable resource: "+args.slice(1).join(" ")+"\n");
+    }
+  ' "$runner" "$app" "$db" "$name" || true
   rm -rf -- "$work"
 }
 trap cleanup EXIT
@@ -37,13 +43,21 @@ if [[ ${1:-} != --browser-only ]]; then
   node scripts/ci/fixture-gen.mjs "$work"
   node scripts/ci/legacy-gen.mjs "$work"
   node scripts/export-legacy.mjs --source "$work/legacy/source.sqlite" --output "$work/legacy/export"
-  docker run --rm --name "$runner" --network "$name" --env-file "$work/app.env" \
+  # Copy exact synthetic inputs instead of host bind mounts. Docker Desktop can
+  # leave containers in Created while resolving macOS temporary-directory mounts.
+  docker run -d --name "$runner" --network "$name" --env-file "$work/app.env" \
     -e YEOMOA_JDBC_URL="jdbc:postgresql://$db:5432/yeomoa_test" \
     --tmpfs /data:rw,mode=700 --workdir /work/backend \
-    -v "$PWD/backend/pom.xml:/work/backend/pom.xml:ro" -v "$PWD/backend/src:/work/backend/src:ro" \
-    -v "$PWD/public:/work/public:ro" -v "$PWD/assets/brand/yeomoa-icon.png:/work/assets/brand/yeomoa-icon.png:ro" \
-    -v "$work/fixtures:/fixtures:ro" -v "$work/extra-fixtures:/extra-fixtures:ro" -v "$work/legacy:/legacy:ro" \
-    "$maven" mvn -B -ntp -DfailIfNoTests=true verify
+    "$maven" sleep infinity >/dev/null
+  docker exec "$runner" mkdir -p /work/backend /work/assets/brand
+  docker cp backend/pom.xml "$runner:/work/backend/pom.xml"
+  docker cp backend/src "$runner:/work/backend/src"
+  docker cp public "$runner:/work/public"
+  docker cp assets/brand/yeomoa-icon.png "$runner:/work/assets/brand/yeomoa-icon.png"
+  docker cp "$work/fixtures" "$runner:/fixtures"
+  docker cp "$work/extra-fixtures" "$runner:/extra-fixtures"
+  docker cp "$work/legacy" "$runner:/legacy"
+  docker exec "$runner" mvn -B -ntp -DfailIfNoTests=true verify
 fi
 
 docker build -t "$name:local" .

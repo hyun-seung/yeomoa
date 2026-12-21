@@ -10,7 +10,10 @@ COPY backend/src/main/resources/db/migration/V4__google_places.sql backend/src/m
 COPY backend/src/main/resources/db/migration/V5__invitation_management.sql backend/src/main/resources/db/migration/V5__invitation_management.sql
 COPY backend/src/main/resources/db/migration/V6__member_roles.sql backend/src/main/resources/db/migration/V6__member_roles.sql
 COPY backend/src/main/resources/db/migration/V7__trip_history.sql backend/src/main/resources/db/migration/V7__trip_history.sql
-COPY public/index.html public/app.css public/app.js public/presentation.js public/maps.js public/tokyo.webp public/sky.webp public/places.webp public/
+COPY backend/src/main/resources/db/migration/V8__atlas.sql backend/src/main/resources/db/migration/V8__atlas.sql
+COPY backend/src/main/resources/atlas-regions.txt backend/src/main/resources/atlas-regions.txt
+COPY public/atlas.html public/atlas.css public/atlas.js public/atlas-geo.js public/
+COPY public/index.html public/app.css public/app.js public/presentation.js public/maps.js public/offline.html public/offline.js public/sw.js public/tokyo.webp public/sky.webp public/places.webp public/
 COPY assets/brand/yeomoa-icon.png assets/brand/yeomoa-icon.png
 RUN --mount=type=cache,target=/root/.m2 cd backend && mvn -B -ntp -Dmaven.test.skip=true package
 

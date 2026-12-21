@@ -16,7 +16,7 @@
   <build>
     <resources>
       <resource><directory>src/main/resources</directory></resource>
-      <resource><directory>../public</directory><targetPath>static</targetPath><includes><include>index.html</include><include>app.css</include><include>app.js</include><include>presentation.js</include><include>maps.js</include><include>tokyo.webp</include><include>sky.webp</include><include>places.webp</include></includes></resource>
+      <resource><directory>../public</directory><targetPath>static</targetPath><includes><include>index.html</include><include>app.css</include><include>app.js</include><include>presentation.js</include><include>maps.js</include><include>atlas.html</include><include>atlas.css</include><include>atlas.js</include><include>atlas-geo.js</include><include>offline.html</include><include>offline.js</include><include>sw.js</include><include>tokyo.webp</include><include>sky.webp</include><include>places.webp</include></includes></resource>
       <resource><directory>../assets/brand</directory><targetPath>static/assets/brand</targetPath><includes><include>yeomoa-icon.png</include></includes></resource>
     </resources>
     <plugins><plugin><groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId></plugin></plugins>

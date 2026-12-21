@@ -64,6 +64,7 @@ public class MutationService {
     }
     void authorizeResource(String actor,String type,String id,String method) {
         switch(type) {
+            case "atlas" -> trips.member(id,actor,"read",true);
             case "itinerary" -> trips.member(id,actor,"write",true);
             case "place" -> {
                 Map<String,Object> row=Sql.one(db,"SELECT trip_id,deleted FROM places WHERE id=?",id);

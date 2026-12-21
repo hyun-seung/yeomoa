@@ -11,6 +11,9 @@ const staticFiles = new Map([
   ['/index.html', ['public/index.html', 'text/html; charset=utf-8']],
   ['/presentation.js', ['public/presentation.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['public/app.js', 'text/javascript; charset=utf-8']],
+  ['/offline.html', ['public/offline.html', 'text/html; charset=utf-8']],
+  ['/offline.js', ['public/offline.js', 'text/javascript; charset=utf-8']],
+  ['/sw.js', ['public/sw.js', 'text/javascript; charset=utf-8']],
   ['/tokyo.webp', ['public/tokyo.webp', 'image/webp']],
   ['/sky.webp', ['public/sky.webp', 'image/webp']],
   ['/places.webp', ['public/places.webp', 'image/webp']],
@@ -25,7 +28,7 @@ export function createApp({dbPath = resolve(root, '.local/yeomoa.sqlite')} = {})
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Referrer-Policy', 'no-referrer');
     response.setHeader('X-Frame-Options', 'DENY');
-    response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; frame-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     if (!/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(request.headers.host ?? '')) return json(response, 403, {error: {code: 'HOST', message: '로컬 주소로 접속해 주세요.'}});
     const path = request.url?.split('?')[0];
     if (path?.startsWith('/api/')) return api(request, response, path);

@@ -96,6 +96,7 @@ class ApiIntegrationTest {
         Client c=new Client();
         Map<String,String> types=Map.of("/presentation.js","text/javascript;charset=utf-8",
             "/app.js","text/javascript;charset=utf-8","/maps.js","text/javascript;charset=utf-8",
+            "/offline.js","text/javascript;charset=utf-8","/sw.js","text/javascript;charset=utf-8",
             "/app.css","text/css;charset=utf-8","/assets/brand/yeomoa-icon.png","image/png");
         for(var asset:types.entrySet()) {
             byte[] expected=new org.springframework.core.io.ClassPathResource("static"+asset.getKey()).getContentAsByteArray();
@@ -160,11 +161,79 @@ class ApiIntegrationTest {
                     List<String> scripts=new ArrayList<>();
                     var matcher=java.util.regex.Pattern.compile("<script nonce=\"([^\"]+)\" src=\"([^\"]+)\" defer></script>").matcher(html);
                     while(matcher.find()) {assertEquals(nonce,matcher.group(1));scripts.add(matcher.group(2));}
-                    assertEquals(List.of("maps.js","presentation.js","app.js"),scripts);
+                    assertEquals(List.of("maps.js","presentation.js","offline.js","app.js"),scripts);
                 }
             }
         }
     }
+    @Test void offlineReaderHasPrivateBlobSupportAndNoGoogleScript() throws Exception {
+        Client c=new Client();Result get=c.get("/offline.html"),head=c.call("HEAD","/offline.html",null,null,Map.of());
+        assertEquals(200,get.status());assertEquals(200,head.status());assertEquals(0,head.bytes().length);
+        String html=new String(get.bytes(),StandardCharsets.UTF_8);
+        assertTrue(html.contains("/offline.js"));assertFalse(html.contains("maps.js"));
+        assertTrue(get.headers().firstValue("content-security-policy").orElseThrow().contains("img-src 'self' blob:"));
+        assertTrue(get.headers().firstValue("content-security-policy").orElseThrow().contains("frame-src 'self' blob:"));
+        assertEquals(404,c.write("POST","/offline.html",Map.of()).status());
+        for(String path:List.of("/public/offline.js","/sw.js/extra","/offline.html.bak"))assertEquals(404,c.get(path).status());
+    }
+    @Test void atlasMarksArePrivateIncludingReplayAndMembershipChanges() throws Exception {
+        Client owner=actor(null,null);
+        String id=trip(owner), path="/api/trips/"+id+"/atlas", key=Sql.id();
+        Client viewer=actor("viewer",id), stranger=actor(null,null);
+        var data=Input.map("visited",true,"sourceKey","destination","revision","1","version",0,"region","42");
+        assertEquals(404,stranger.get(path).status());
+        assertEquals(404,stranger.write("PUT",path,data).status());
+        assertEquals(400,viewer.write("PUT",path,Input.map("visited",true,"sourceKey","destination","revision","1","version",0,"region","XYZ")).status());
+        assertEquals(400,viewer.write("PUT",path,data,null).status());
+        assertEquals(200,viewer.write("PUT",path,data,key).status());
+        assertEquals("true",viewer.write("PUT",path,data,key).headers().firstValue("Idempotency-Replayed").orElse(""));
+        assertEquals(409,viewer.write("PUT",path,data).status());
+        assertEquals(List.of(),owner.get("/api/atlas").data().get("marks"));
+        assertEquals(1,((List<?>)viewer.get("/api/atlas").data().get("marks")).size());
+        assertEquals(0,db.queryForObject("SELECT count(*) FROM trip_history",Integer.class));
+        db.update("DELETE FROM memberships WHERE user_id=? AND trip_id=?",viewer.id,id);
+        assertEquals(404,viewer.write("PUT",path,data,key).status());
+        assertEquals(List.of(),viewer.get("/api/atlas").data().get("marks"));
+        assertEquals(0,db.queryForObject("SELECT count(*) FROM atlas_marks",Integer.class));
+    }
+
+    @Test void atlasPreservesConfirmedRegionAndAllowsCancellationAfterPlanDeletion() throws Exception {
+        Client c=actor(null,null);
+        String id=trip(c), base="/api/trips/"+id, path=base+"/atlas", plans=base+"/itinerary";
+        assertEquals(201,c.write("POST",plans,plan(1,"2027-01-21","서울")).status());
+        String planId=planId(c,plans,0);
+        var data=Input.map("visited",true,"sourceKey","plan:"+planId,"revision","1:0","version",0,"region","11");
+        assertEquals(409,c.write("PUT",path,data).status());
+        data.put("revision","2:0");
+        assertEquals(200,c.write("PUT",path,data).status());
+        assertEquals(200,c.write("DELETE",plans+"/"+planId,Map.of("version",2)).status());
+        assertTrue(c.get("/api/atlas").data().get("marks").toString().contains("서울"));
+        data.put("region",null);
+        data.put("visited",false);
+        assertEquals(404,c.write("PUT",path,data).status());
+        data.put("version",1);
+        assertEquals(200,c.write("PUT",path,data).status());
+        assertEquals(409,c.write("PUT",path,data).status());
+        assertEquals(0,db.queryForObject("SELECT count(*) FROM atlas_marks WHERE region IS NOT NULL",Integer.class));
+    }
+
+    @Test void atlasLocationOnlyAndConcurrentWrites() throws Exception {
+        Client c=actor(null,null);
+        String id=trip(c), path="/api/trips/"+id+"/atlas";
+        var body=Input.map("sourceKey","destination","revision","1","region","11","visited",false,"version",0);
+        try(var pool=Executors.newFixedThreadPool(2)) {
+            var start=new CountDownLatch(1);
+            var a=pool.submit(()->{start.await();return c.write("PUT",path,body);});
+            var b=pool.submit(()->{start.await();return c.write("PUT",path,body);});
+            start.countDown();
+            assertEquals(List.of(200,409),java.util.stream.Stream.of(a.get().status(),b.get().status()).sorted().toList());
+        }
+        assertEquals(0,db.queryForObject("SELECT count(*) FROM atlas_marks WHERE visited",Integer.class));
+        body.put("version",1);body.put("visited",true);
+        assertEquals(200,c.write("PUT",path,body).status());
+        assertEquals(1,db.queryForObject("SELECT count(*) FROM atlas_marks WHERE visited",Integer.class));
+    }
+
     Client actor(String role,String trip) throws Exception {
         Client c=new Client();c.id=Sql.id();String raw=auth.token();c.cookie="yeomoa_session="+raw;c.csrf=auth.token();
         db.update("INSERT INTO users VALUES(?,?,?,?)",c.id,"u"+c.id,c.id,auth.dummy);

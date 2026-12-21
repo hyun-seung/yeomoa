@@ -16,6 +16,8 @@ final class TripRoutes {
         "/api/trips/([a-zA-Z0-9-]+)(?:/(tasks|members|invitations)(?:/([a-zA-Z0-9-]+))?)?");
     private static final Pattern HISTORY = Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/history");
 
+    private static final Pattern ATLAS = Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/atlas");
+    private final AtlasService atlas;
     private final TripService trips;
     private final PreparationService tasks;
     private final HistoryService history;
@@ -23,8 +25,9 @@ final class TripRoutes {
     private final ApiRequests requests;
     private final MutationService mutations;
 
-    TripRoutes(TripService trips, PreparationService tasks, HistoryService history,
+    TripRoutes(AtlasService atlas, TripService trips, PreparationService tasks, HistoryService history,
                AuthenticationService auth, ApiRequests requests, MutationService mutations) {
+        this.atlas = atlas;
         this.trips = trips;
         this.tasks = tasks;
         this.history = history;
@@ -57,6 +60,23 @@ final class TripRoutes {
             }
             send(response, mutations.mutate(session, request.getHeader("Idempotency-Key"), method, path, raw,
                 () -> trips.invitation(token, actor, true), () -> trips.accept(token, actor)), true);
+            return;
+        }
+        if (path.equals("/api/atlas") && method.equals("GET")) {
+            send(response, 200, requests.read(session, () -> atlas.overview(actor)));
+            return;
+        }
+        var points = ATLAS.matcher(path);
+        if (points.matches()) {
+            String trip = points.group(1);
+            if (method.equals("GET")) {
+                send(response, 200, requests.read(session, () -> atlas.route(trip, actor)));
+            } else if (method.equals("PUT")) {
+                Object raw = requests.body(request);
+                send(response, mutations.mutate(session, request.getHeader("Idempotency-Key"), method, path, raw,
+                    () -> trips.member(trip, actor, "read", true),
+                    () -> atlas.save(trip, actor, raw)), false);
+            } else throw DomainFailure.notFound();
             return;
         }
         var changes = HISTORY.matcher(path);
