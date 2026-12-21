@@ -64,6 +64,7 @@ let invitationDialog;
 let invitationExpiryTimer;
 const pendingInvitationRevocations = new Map();
 let memberDialog;
+let historyDialog;
 let permissionSequence=0;
 const pendingMemberRoles=new Map();
 function closeMap() {disposeMap?.();disposeMap=null;}
@@ -82,11 +83,11 @@ const button = (action, label, style='primary') => `<button type="button" class=
 const heading = (kicker, title, description, action='') => `<div class="page-heading"><div><span class="eyebrow">${kicker}</span><h1>${esc(title)}</h1><p>${esc(description)}</p></div>${action}</div>`;
 const empty = (title, description, action='') => `<div class="empty"><span class="empty-symbol">${icon('plane')}</span><h2>${esc(title)}</h2><p>${esc(description)}</p>${action}</div>`;
 
-async function api(path, {method='GET', body, key} = {}) {
+async function api(path, {method='GET', body, key, signal} = {}) {
   const identity=identityId, view=loadId;
   let response;
   try {
-    response = await fetch(path, {method, credentials:'same-origin', cache:'no-store', headers:{
+    response = await fetch(path, {method, signal, credentials:'same-origin', cache:'no-store', headers:{
       ...(body !== undefined ? {'Content-Type':'application/json'} : {}),
       ...(method !== 'GET' ? {'X-CSRF-Token':state.csrf} : {}),
       ...(key ? {'Idempotency-Key':key} : {}),
@@ -111,9 +112,11 @@ function intentKey(context, path, method, body) {
 }
 
 function clearIdentity() {
+  discardHistory();
   closeMap();
   stopUpload();
   if (dialog.open) dialog.close();
+  document.querySelector('#dialog-content').replaceChildren();
   try {if(state.user)sessionStorage.removeItem('yeomoa-places:'+state.user.id);}catch{}
   try {if(state.user)sessionStorage.removeItem('yeomoa-itinerary:'+state.user.id);}catch{}
   for (const key of uploadQueues.keys()) { try { sessionStorage.removeItem('yeomoa-upload:' + key); } catch {} }
@@ -126,6 +129,7 @@ function clearIdentity() {
   pendingMemberRoles.clear();
   memberDialog=null;permissionSequence++;
   state.memberRolesEnabled=false;
+  state.historyEnabled=false;
   state.invitationManagementEnabled=false;
   pendingPlaceWrites.clear(); placeFilter='all'; placeSearch=''; placesTrip=null;
   pendingItineraryWrites.clear();selectedDay='';routeMode='auto';itineraryTrip=null;
@@ -736,6 +740,7 @@ async function loadResource(name,view=loadId,identity=identityId) {
   if(view===loadId&&identity===identityId&&state.trip?.id===tripId&&['home','prep'].includes(currentRoute().screen))renderTrip();
 }
 async function loadView(focus=false) {
+  discardHistory();
   closeMap();stopUpload();
   const id=++loadId, identity=identityId, route=currentRoute();
   Object.assign(state,{trip:null,tasks:[],members:[],reservations:[],reservation:null,attachments:[],places:[],itinerary:null,resources:{},completion:{done:0,total:0,percent:0}});
@@ -785,16 +790,19 @@ async function loadView(focus=false) {
 }
 
 function showDialog(title, html) {
+  discardHistory();
   opener = document.activeElement;
   document.querySelector('#dialog-content').innerHTML = `<h2 id="dialog-title">${esc(title)}</h2>${html}`;
   if(!dialog.open)dialog.showModal();
 }
 function closeDialog() {
   if (dialog.querySelector('[data-busy="true"]')) return;
+  discardHistory();
   dialog.close();
 }
 dialog.addEventListener('cancel', event => { if (dialog.querySelector('[data-busy="true"]')) event.preventDefault(); });
 dialog.addEventListener('close', () => {
+  discardHistory();
   invitationDialog=null;
   memberDialog=null;
   clearTimeout(invitationExpiryTimer);
@@ -828,6 +836,124 @@ function showPeople() {
     form.insertAdjacentHTML('afterend',`<section class="pending-invitations" aria-labelledby="pending-invitations-title"><div class="invitation-heading"><h3 id="pending-invitations-title">사용 가능한 초대</h3>${button('refresh-invitations','새로고침','secondary')}</div><p class="hint">초대 번호로 구분해요. 이전 링크는 다시 표시하지 않아요.</p><p class="invitation-status" role="status" aria-live="polite"></p><div class="invitation-list"></div></section>`);
     invitationDialog={form,tripId:state.trip.id,identity:identityId,sequence:0,rows:[],listReady:false};
     void loadInvitations(invitationDialog);
+  }
+  if(state.historyEnabled) {
+    const panel=document.createElement('section');
+    panel.id='people-panel';
+    panel.append(...document.querySelector('#dialog-content').childNodes);
+    document.querySelector('#dialog-content').append(panel);
+    panel.insertAdjacentHTML('beforeend',`<div class="people-history">${button('open-history',icon('schedule')+'변경 이력','secondary')}</div>`);
+  }
+}
+
+// Keep the connected people form intact: invitation tokens cannot be fetched again.
+function discardHistory() {
+  historyDialog?.controller?.abort();
+  historyDialog=null;
+}
+function currentHistory(context) {
+  return context && historyDialog===context && context.root.isConnected && dialog.open &&
+    context.identity===identityId && context.view===loadId && state.historyEnabled &&
+    context.tripId===state.trip?.id && context.role===state.trip.role && currentRoute().tripId===context.tripId;
+}
+function openHistory() {
+  const people=document.querySelector('#people-panel');
+  if(!state.historyEnabled || !people || historyDialog || !dialog.open)return;
+  if(people.querySelector('[aria-busy="true"], [data-busy="true"]')) {
+    toast('동행 요청이 끝나면 변경 이력을 열어 주세요.');return;
+  }
+  const scroll=dialog.scrollTop;
+  people.querySelector('h2').id='people-dialog-title';
+  people.hidden=true;people.inert=true;
+  const root=document.createElement('section');
+  root.className='history-view';
+  root.innerHTML=`<h2 id="dialog-title" tabindex="-1">변경 이력</h2><div class="history-heading"><span>예약과 일정 · 내 기기 시간</span>${button('refresh-history','새로고침','text-link')}</div><p class="history-note">항목 이름과 동행 이름은 현재 정보예요.<br>삭제되거나 확인할 수 없는 항목은 안내 문구로 표시해요.</p><div class="history-results"></div><div class="dialog-actions">${button('back-people','동행으로 돌아가기','secondary')}</div>`;
+  document.querySelector('#dialog-content').append(root);
+  const context={root,people,scroll,tripId:state.trip.id,role:state.trip.role,identity:identityId,view:loadId,events:[],cursor:null,busy:false,error:null};
+  historyDialog=context;
+  dialog.scrollTop=0;root.querySelector('h2').focus({preventScroll:true});
+  void loadHistory(context);
+}
+function backToPeople() {
+  const context=historyDialog;
+  if(!currentHistory(context))return;
+  discardHistory();context.root.remove();
+  context.people.hidden=false;context.people.inert=false;
+  context.people.querySelector('h2').id='dialog-title';
+  context.people.querySelector('[data-action="open-history"]').focus({preventScroll:true});
+  dialog.scrollTop=context.scroll;
+}
+const historyActions={
+  'reservation.created':'예약 추가','reservation.updated':'예약 수정','reservation.cancelled':'예약 취소',
+  'itinerary.created':'일정 추가','itinerary.updated':'일정 수정','itinerary.moved':'일정 날짜 이동',
+  'itinerary.deleted':'일정 삭제','itinerary.reordered':'하루 일정 순서 변경'
+};
+const historyFields={identity:'이름·종류',booking_status:'예약 상태',payment_status:'결제 상태',booking_details:'예약 상세',timing:'현지 시각·타임존',cost:'금액·통화',day:'일정 날짜',place:'연결 장소',duration:'소요 시간',order:'하루 순서'};
+function historyRow(event) {
+  const subject=event.subject || {},booking=subject.kind==='reservation';
+  const fallback=booking?'확인할 수 없는 예약':subject.kind==='day'?'하루 일정':'삭제되었거나 확인할 수 없는 일정';
+  const label=['current','day'].includes(subject.labelState)&&subject.label?subject.label:fallback;
+  const fields=[...new Set((Array.isArray(event.fieldGroups)?event.fieldGroups:[]).map(field=>field==='identity'&&!booking?'이름':field==='timing'&&!booking?'방문 시각·타임존':historyFields[field] || '기타 변경'))];
+  const instant=new Date(event.occurredAt),valid=typeof event.occurredAt==='string'&&Number.isFinite(instant.getTime());
+  const time=valid?`<time datetime="${esc(instant.toISOString())}" title="${esc(instant.toISOString())}">${esc(instant.toLocaleString('ko-KR',{year:'numeric',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}))}</time>`:'시각 확인 불가';
+  return `<li data-history-id="${esc(event.id)}"><span class="history-symbol ${booking?'history-booking':''}">${icon(booking?'bookings':'schedule')}</span><div class="history-details"><strong>${esc(label)}</strong><p class="history-what">${esc(historyActions[event.eventCode] || '공동 정보 변경')}${fields.length?' · '+esc(fields.join(', ')):''}</p><p class="history-by">${esc(event.actor?.displayName || '이전 동행자')} · ${time}</p></div></li>`;
+}
+function renderHistory(context,focusAction) {
+  if(!currentHistory(context))return;
+  const {events,busy,error}=context;
+  context.root.querySelector('[data-action="refresh-history"]').disabled=busy;
+  const results=context.root.querySelector('.history-results');
+  results.setAttribute('aria-busy',String(busy));
+  results.innerHTML=`${events.length?`<ol class="history-list" aria-label="최근 변경부터">${events.map(historyRow).join('')}</ol>`:''}<div class="history-status" role="status" aria-live="polite">${busy?(events.length?'이전 변경을 불러오는 중이에요.':'변경 이력을 불러오는 중이에요.'):error?esc(error):!events.length?'아직 기록된 변경이 없어요. 기능 적용 후 예약과 일정의 변경부터 표시해요.':''}</div>${!busy&&error?button(context.invalidCursor?'refresh-history':'retry-history',context.invalidCursor?'처음부터 다시 불러오기':'다시 시도','secondary'):!busy&&context.cursor?button('older-history','이전 변경 더 보기','secondary'):''}`;
+  if(focusAction) {
+    const target=context.root.querySelector(`[data-action="${focusAction}"]`) || context.root.querySelector('#dialog-title');
+    (target.disabled?context.root.querySelector('#dialog-title'):target).focus({preventScroll:true});
+  }
+}
+function historyAccessLost() {
+  const trip=state.trip?.id;
+  discardHistory();stopUpload();closeMap();
+  if(dialog.open)dialog.close();
+  document.querySelector('#dialog-content').replaceChildren();
+  memberDialog=null;invitationDialog=null;clearTimeout(invitationExpiryTimer);
+  loadId++;permissionSequence++;
+  Object.assign(state,{trip:null,trips:state.trips.filter(row=>row.id!==trip),tasks:[],members:[],reservations:[],reservation:null,attachments:[],places:[],itinerary:null,resources:{},completion:{done:0,total:0,percent:0}});
+  pendingMemberRoles.clear();pendingInvitationRevocations.clear();intents.clear();
+  for(const key of pendingPlaceWrites.keys())if(key.startsWith(`place:${trip}:`))pendingPlaceWrites.delete(key);
+  pendingItineraryWrites.delete(trip);rememberPlaceWrites();rememberItineraryWrites();
+  for(const key of uploadQueues.keys())if(key.startsWith(`${state.user.id}:${trip}:`)) {
+    uploadQueues.delete(key);
+    try{sessionStorage.removeItem('yeomoa-upload:'+key);}catch{}
+  }
+  renderShell();content.removeAttribute('aria-busy');
+  content.innerHTML=empty('이 여행을 열 수 없어요.','현재 동행 권한을 확인할 수 없어요.','<a class="secondary" href="#trips">내 여행으로</a>');
+  content.focus({preventScroll:true});
+}
+async function loadHistory(context,older=false,focus=false) {
+  if(!currentHistory(context) || context.busy || older&&!context.cursor)return;
+  context.busy=true;context.error=null;context.invalidCursor=false;context.failedOlder=older;
+  if(!older){context.events=[];context.cursor=null;}
+  context.controller=new AbortController();
+  renderHistory(context,focus?'refresh-history':null);
+  try {
+    const data=await api(`/api/trips/${context.tripId}/history?limit=30${older?'&cursor='+encodeURIComponent(context.cursor):''}`,{signal:context.controller.signal});
+    if(!currentHistory(context))return;
+    if(!Array.isArray(data.events) || !(data.nextCursor===null || typeof data.nextCursor==='string'))throw new Error('변경 이력 응답을 확인하지 못했어요.');
+    const known=new Set(context.events.map(row=>row.id));
+    context.events=[...context.events,...data.events.filter(row=>{if(known.has(row.id))return false;known.add(row.id);return true;})];
+    context.cursor=data.nextCursor;
+  } catch(error) {
+    if(!currentHistory(context))return;
+    if(error.status===401){expired({...error,code:'AUTH_EXPIRED'});return;}
+    if(error.status===403 || error.status===404){historyAccessLost();return;}
+    context.invalidCursor=error.code==='INVALID_HISTORY_PAGE';
+    if(context.invalidCursor){context.events=[];context.cursor=null;}
+    context.error=context.invalidCursor?'이전 목록 위치를 확인할 수 없어요. 처음부터 다시 불러와 주세요.':'변경 이력을 불러오지 못했어요. 연결을 확인하고 다시 시도해 주세요.';
+  } finally {
+    if(currentHistory(context)) {
+      context.busy=false;
+      renderHistory(context,focus?(context.error?(context.invalidCursor?'refresh-history':'retry-history'):older?'older-history':'refresh-history'):null);
+    }
   }
 }
 
@@ -955,7 +1081,7 @@ function applyTripRole(role) {
   else if(route.screen==='map' && state.placesEnabled)renderPlaces();
   else if(route.screen==='schedule' && state.itinerary)renderSchedule();
   if(dialog.open) {
-    if(memberDialog || invitationDialog) {dialog.close();toast('현재 권한을 새로 확인했어요.');}
+    if(memberDialog || invitationDialog || historyDialog) {discardHistory();dialog.close();toast('현재 권한을 새로 확인했어요.');}
     else {
       dialog.querySelectorAll('form').forEach(syncRoleForm);
       const error=dialog.querySelector('.form-error');
@@ -972,7 +1098,10 @@ async function refreshTripPermissions() {
     if(identity!==identityId || view!==loadId || sequence!==permissionSequence || state.trip?.id!==tripId || currentRoute().tripId!==tripId)return;
     applyTripRole(data.trip.role);
   } catch(error) {
-    if(identity===identityId && view===loadId && sequence===permissionSequence && state.trip?.id===tripId)expired(error);
+    if(identity===identityId && view===loadId && sequence===permissionSequence && state.trip?.id===tripId) {
+      if(state.historyEnabled && (error.status===403 || error.status===404))historyAccessLost();
+      else expired(error);
+    }
   }
 }
 window.addEventListener('focus',()=>{if(state.memberRolesEnabled)void refreshTripPermissions();});
@@ -1182,6 +1311,7 @@ async function submitAuth(form) {
     state.mapsEnabled=data.features?.maps===true&&!!globalThis.YeomoaMaps;
     state.invitationManagementEnabled=data.features?.invitationManagement===true;
     state.memberRolesEnabled=data.features?.memberRoles===true;
+    state.historyEnabled=data.features?.history===true;
     restoreItineraryWrites();
     restorePlaceWrites();
     authMode = 'login';
@@ -1295,6 +1425,9 @@ document.addEventListener('click', async event => {
   if (!target || target.disabled) {if(event.target.closest('[data-first-day]'))selectedDay=state.trip?.startDate||localToday();return;}
   const action = target.dataset.action;
   const form = target.closest('form');
+  if(action==='open-history')openHistory();
+  if(action==='back-people')backToPeople();
+  if(['refresh-history','older-history','retry-history'].includes(action))void loadHistory(historyDialog,action==='older-history'||action==='retry-history'&&historyDialog?.failedOlder,true);
   if(action==='refresh-member-roles')void loadMemberRoles(memberDialog);
   if(['choose-member-role','save-member-role','cancel-member-role'].includes(action)) {
     const context=memberDialog,item=target.closest('[data-member-id]');
@@ -1343,8 +1476,9 @@ document.addEventListener('click', async event => {
   if (action === 'account' && state.user) showDialog('내 계정',`<p>${esc(state.user.displayName)}님으로 로그인했어요.</p><div class="dialog-actions"><a class="secondary" href="#trips">내 여행</a>${state.trip?button('people','동행 관리','secondary'):''}${button('logout','로그아웃','primary')}</div>`);
   if (action === 'people' && state.trip) {
     const identity=identityId,view=loadId,trip=state.trip.id;
+    const returnFocus=dialog.open?opener:target;
     target.disabled=true;
-    try {const data=await api(`/api/trips/${trip}/members`);if(identity===identityId&&view===loadId&&state.trip?.id===trip){state.members=data.members;state.resources.members={status:'ready'};showPeople();}}
+    try {const data=await api(`/api/trips/${trip}/members`);if(identity===identityId&&view===loadId&&state.trip?.id===trip){state.members=data.members;state.resources.members={status:'ready'};showPeople();opener=returnFocus;}}
     catch(error){if(identity===identityId&&view===loadId&&!expired(error))toast(error.message);}
     finally{if(target.isConnected)target.disabled=false;}
   }
@@ -1449,6 +1583,7 @@ async function start() {
     state.mapsEnabled=data.features?.maps===true&&!!globalThis.YeomoaMaps;
     state.invitationManagementEnabled=data.features?.invitationManagement===true;
     state.memberRolesEnabled=data.features?.memberRoles===true;
+    state.historyEnabled=data.features?.history===true;
     restoreItineraryWrites();
     restorePlaceWrites();
     await loadView();

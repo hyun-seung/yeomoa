@@ -16,14 +16,16 @@ public class ApiController implements org.springframework.boot.webmvc.error.Erro
     final AuthenticationService auth;final TripService trips;final PreparationService tasks;
     final ReservationService reservations;final AttachmentService files;final MutationService mutations;final PlaceService places;final ItineraryService itinerary;
     final WebConfiguration.MapsSettings maps;
+    final HistoryService history;
     final JsonMapper json=JsonMapper.builder().enable(tools.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
     static final Pattern TRIP=Pattern.compile("/api/trips/([a-zA-Z0-9-]+)(?:/(tasks|members|invitations)(?:/([a-zA-Z0-9-]+))?)?");
     static final Pattern RESERVATION=Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/reservations(?:/([a-zA-Z0-9-]+)(/attachments(?:/([a-zA-Z0-9-]+)(/content)?)?)?)?");
     static final Pattern PLACE=Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/places(?:/([a-zA-Z0-9-]+))?");
     static final Pattern ITINERARY=Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/itinerary(?:/([a-zA-Z0-9-]+))?");
-    ApiController(AuthenticationService auth,TripService trips,PreparationService tasks,ReservationService reservations,AttachmentService files,MutationService mutations,PlaceService places,ItineraryService itinerary,WebConfiguration.MapsSettings maps) {
+    static final Pattern HISTORY=Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/history");
+    ApiController(AuthenticationService auth,TripService trips,PreparationService tasks,ReservationService reservations,AttachmentService files,MutationService mutations,PlaceService places,ItineraryService itinerary,WebConfiguration.MapsSettings maps,HistoryService history) {
         this.auth=auth;this.trips=trips;this.tasks=tasks;this.reservations=reservations;this.files=files;this.mutations=mutations;this.places=places;this.itinerary=itinerary;
-        this.maps=maps;
+        this.maps=maps;this.history=history;
     }
     @RequestMapping("/error") void containerError(HttpServletRequest request,HttpServletResponse response) throws IOException {
         if(request.getDispatcherType()!=jakarta.servlet.DispatcherType.ERROR)throw DomainFailure.notFound();
@@ -61,6 +63,15 @@ public class ApiController implements org.springframework.boot.webmvc.error.Erro
             Object raw=body(request);Map<String,Object> b=Input.object(raw,List.of("token"));
             if(!(b.get("token") instanceof String token) || !token.matches("[A-Za-z0-9_-]{43}"))throw DomainFailure.notFound();
             send(response,mutations.mutate(session,request.getHeader("Idempotency-Key"),method,path,raw,()->trips.invitation(token,actor,true),()->trips.accept(token,actor)),true);return;
+        }
+        Matcher changes=HISTORY.matcher(path);
+        if(changes.matches() && method.equals("GET")) {
+            send(response,200,read(session,()->{
+                trips.member(changes.group(1),actor,"read",true);
+                for(var parameter:request.getParameterMap().entrySet())
+                    if(!List.of("limit","cursor").contains(parameter.getKey()) || parameter.getValue().length!=1)throw HistoryService.invalidPage();
+                return history.list(changes.group(1),actor,request.getParameter("limit"),request.getParameter("cursor"));
+            }));return;
         }
         Matcher schedule=ITINERARY.matcher(path);
         if(schedule.matches()) {itinerary(request,response,session,path,method,schedule);return;}
@@ -104,7 +115,7 @@ public class ApiController implements org.springframework.boot.webmvc.error.Erro
     <T> T read(AuthenticationService.Session session,java.util.function.Supplier<T> action) {return mutations.transaction(()->{auth.current(session,true,false);return action.get();});}
     Map<String,Object> sessionBody(AuthenticationService.Login result) {
         Map<String,Object> body=new LinkedHashMap<>(result.body());
-        body.put("features",Map.of("places",true,"itinerary",true,"maps",true,"invitationManagement",true,"memberRoles",true));return body;
+        body.put("features",Map.of("places",true,"itinerary",true,"maps",true,"invitationManagement",true,"memberRoles",true,"history",true));return body;
     }
     void itinerary(HttpServletRequest request,HttpServletResponse response,AuthenticationService.Session session,String path,String method,Matcher match) throws IOException {
         String trip=match.group(1),id=match.group(2),actor=session.userId();
@@ -114,7 +125,7 @@ public class ApiController implements org.springframework.boot.webmvc.error.Erro
         Object raw=body(request);
         send(response,mutations.mutate(session,request.getHeader("Idempotency-Key"),method,path,raw,
             ()->itinerary.authorize(trip,id,actor,raw,true),
-            ()->method.equals("DELETE")?itinerary.delete(trip,id,raw):"order".equals(id)?itinerary.reorder(trip,raw):itinerary.save(trip,id,actor,raw)),false);
+            ()->method.equals("DELETE")?itinerary.delete(trip,id,actor,raw):"order".equals(id)?itinerary.reorder(trip,actor,raw):itinerary.save(trip,id,actor,raw)),false);
     }
     void place(HttpServletRequest request,HttpServletResponse response,AuthenticationService.Session session,String path,String method,Matcher match) throws IOException {
         String trip=match.group(1),id=match.group(2),actor=session.userId();

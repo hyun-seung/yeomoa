@@ -569,6 +569,7 @@ class ApiIntegrationTest {
         once.set(false);storage.hook=p->{if(p.equals("importBeforeCommit") && once.compareAndSet(false,true))throw new IllegalStateException("Synthetic transaction interruption");};
         assertThrows(IllegalStateException.class,()->importer.run(legacy.resolve("export/manifest.json")));assertEquals(0,db.queryForObject("SELECT count(*) FROM users",Integer.class));
         storage.hook=p->{};importer.run(legacy.resolve("export/manifest.json"));importer.run(legacy.resolve("export/manifest.json"));
+        assertEquals(0,db.queryForObject("SELECT count(*) FROM trip_history",Integer.class));
         assertEquals(4,db.queryForObject("SELECT count(*) FROM users",Integer.class));assertEquals(0,db.queryForObject("SELECT count(*) FROM sessions",Integer.class));
         List<Map<String,Object>> requests=json.readValue(Files.readString(legacy.resolve("requests.json")),List.class);
         for(Map<String,Object> r:requests)if(r.get("binary")==null)assertEquals(db.queryForObject("SELECT fingerprint FROM idempotency WHERE actor_id=? AND key=?",String.class,r.get("actorId"),r.get("key")),MutationService.fingerprint((String)r.get("method"),(String)r.get("path"),r.get("body")));
@@ -585,6 +586,7 @@ class ApiIntegrationTest {
             }
         }
         importer.run(legacy.resolve("export/manifest.json"));
+        assertEquals(0,db.queryForObject("SELECT count(*) FROM trip_history",Integer.class));
         db.update("UPDATE reservations SET amount='1.000' WHERE amount IS NOT NULL");assertThrows(IOException.class,()->importer.run(legacy.resolve("export/manifest.json")));
     }
     @Test void realSocketRateLimitsActorSeparationAnonymousSessionAndAuth() throws Exception {
@@ -619,7 +621,7 @@ class ApiIntegrationTest {
         List<Map<String,Object>> vectors=json.readValue(Files.readString(Path.of("/extra-fixtures/canonical-vectors.json")),List.class);
         for(Map<String,Object> v:vectors)assertEquals(v.get("fingerprint"),MutationService.fingerprint((String)v.get("method"),(String)v.get("path"),json.readValue((String)v.get("raw"),Object.class)));
         List<String> zones=json.readValue(Files.readString(Path.of("/extra-fixtures/zone-vectors.json")),List.class);
-        for(String zone:zones)assertEquals(zone,new ReservationService(db,new TripService(db)).input(Input.map("title","가상","type","stay","startLocal","2028-02-29T12:00","startZone",zone),false).get("startZone"));
+        for(String zone:zones)assertEquals(zone,new ReservationService(db,new TripService(db),new HistoryService(db,new TripService(db))).input(Input.map("title","가상","type","stay","startLocal","2028-02-29T12:00","startZone",zone),false).get("startZone"));
         Files.writeString(Path.of("target/zone-catalog.json"),MutationService.json(ReservationService.ZONES));
     }
     @Test void decimalTwentyMegabytesChunkedOverflowAndDecodedImageBudget() throws Exception {

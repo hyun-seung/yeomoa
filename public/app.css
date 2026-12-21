@@ -747,3 +747,22 @@ dialog .form-error{font-size:13px!important}
   .meta .tag{font-size:10px;padding:3px 5px}.bookings .meta small{font-size:11px}
 }
 @media(hover:hover){.nav-item:hover{color:var(--g)}.secondary:hover{background:#eff8f3}.booking:hover,.task:hover{background:#f6faf8}}
+.people-history{border-top:1px solid var(--line);margin-top:18px;padding-top:18px}
+.history-view #dialog-title{margin:0}
+.history-heading{display:flex;gap:8px;align-items:center;justify-content:space-between;font-size:13px;color:var(--sub)}
+.history-heading button{min-height:44px;font-size:13px;font-weight:620;text-decoration:underline;text-underline-offset:3px;flex:none}
+.history-view .history-note{font-size:13px;color:var(--sub);line-height:1.6;margin:0 0 12px}
+.history-list{list-style:none;margin:0;padding:0}
+.history-list li{display:flex;gap:12px;border-top:1px solid var(--line);padding:15px 0}
+.history-list li:last-child{border-bottom:1px solid var(--line)}
+.history-details{min-width:0;overflow-wrap:anywhere;flex:1}
+.history-details strong{display:block;font-size:16px;line-height:1.45}
+.history-view .history-what{font-size:14px;color:var(--ink);line-height:1.6;margin:2px 0}
+.history-view .history-by{font-size:13px;color:var(--sub);line-height:1.6;margin:0}
+.history-symbol{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:11px;background:var(--mint);color:var(--g)}
+.history-symbol.history-booking{background:#eef2ff;color:#4257a3}
+.history-symbol .icon{width:20px;height:20px}
+.history-status:not(:empty){padding:16px 0;color:var(--sub);font-size:14px;line-height:1.7;overflow-wrap:anywhere}
+.history-view .dialog-actions{margin-top:18px;justify-content:flex-start}
+
+dialog:has(.history-view){overscroll-behavior:contain}

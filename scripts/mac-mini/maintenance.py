@@ -67,7 +67,7 @@ def check_archive(directory):
     with dump.open('rb') as source:
         listing = run(*compose, 'exec', '-T', 'db', 'pg_restore', '--list', stdin=source, timeout=300)
     require(b'TABLE DATA public attachments ' in listing and b'TABLE DATA public users ' in listing, 'archive')
-    for table in ('places', 'itinerary_versions', 'itinerary_entries'):
+    for table in ('places', 'itinerary_versions', 'itinerary_entries', 'trip_history'):
         if table in manifest['counts']:
             require(('TABLE DATA public ' + table + ' ').encode() in listing, table + ' archive')
     for item in manifest['objects']:

@@ -8,12 +8,12 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class ReservationService {
-    final JdbcTemplate db; final TripService trips;
+    final JdbcTemplate db; final TripService trips; final HistoryService history;
     static final String SELECT="SELECT r.*,(SELECT count(*) FROM attachments a WHERE a.reservation_id=r.id AND a.state='ready') AS file_count FROM reservations r";
     static final List<String> FIELDS=List.of("title","type","bookingStatus","paymentStatus","provider","confirmationNumber","startLocal","startZone","endLocal","endZone","amount","currency");
     static final Set<String> ZONES=new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
     static {ZONES.addAll(ZoneId.getAvailableZoneIds());ZONES.addAll(List.of("UTC","EST","MST","HST"));}
-    ReservationService(JdbcTemplate db,TripService trips) {this.db=db;this.trips=trips;}
+    ReservationService(JdbcTemplate db,TripService trips,HistoryService history) {this.db=db;this.trips=trips;this.history=history;}
     Map<String,Object> input(Object raw,boolean editing) {
         List<String> fields=new ArrayList<>(FIELDS);if(editing) fields.add("version");
         Map<String,Object> b=Input.object(raw,fields),r=new LinkedHashMap<>();
@@ -51,6 +51,9 @@ public class ReservationService {
     }
     MutationService.Reply save(String trip,String id,String actor,Map<String,Object> in) {
         boolean editing=id!=null;if(!editing)id=Sql.id();
+        Map<String,Object> old=editing?Sql.one(db,"SELECT * FROM reservations WHERE trip_id=? AND id=? FOR UPDATE",trip,id):null;
+        if(editing && old==null)throw DomainFailure.notFound();
+        List<HistoryService.Field> changed=editing?changes(old,in):List.of();
         List<Object> params=new ArrayList<>();for(String f:FIELDS)params.add(in.get(f));
         if(editing) {
             params.add(id);params.add(trip);params.add(in.get("version"));
@@ -59,6 +62,27 @@ public class ReservationService {
             params.add(id);params.add(trip);params.add(System.currentTimeMillis());
             db.update("INSERT INTO reservations(title,type,booking_status,payment_status,provider,confirmation_number,start_local,start_zone,end_local,end_zone,amount,currency,id,trip_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",params.toArray());
         }
+        if(!editing || !changed.isEmpty()) {
+            HistoryService.Event event=!editing?HistoryService.Event.RESERVATION_CREATED:
+                changed.contains(HistoryService.Field.BOOKING_STATUS) && "cancelled".equals(in.get("bookingStatus"))?HistoryService.Event.RESERVATION_CANCELLED:HistoryService.Event.RESERVATION_UPDATED;
+            history.append(trip,actor,event,id,null,null,changed);
+        }
         return MutationService.Reply.of(editing?200:201,Map.of("reservation",get(trip,id,actor,"read",true)),"reservation",id);
+    }
+    static List<HistoryService.Field> changes(Map<String,Object> old,Map<String,Object> in) {
+        Map<String,Object> before=Sql.publicRow(old);EnumSet<HistoryService.Field> changed=EnumSet.noneOf(HistoryService.Field.class);
+        for(String field:FIELDS) {
+            Object a=before.get(field),b=in.get(field);
+            boolean same=field.equals("amount") && a!=null && b!=null?new java.math.BigDecimal(a.toString()).compareTo(new java.math.BigDecimal(b.toString()))==0:Objects.equals(a,b);
+            if(!same)changed.add(switch(field) {
+                case "title","type" -> HistoryService.Field.IDENTITY;
+                case "bookingStatus" -> HistoryService.Field.BOOKING_STATUS;
+                case "paymentStatus" -> HistoryService.Field.PAYMENT_STATUS;
+                case "provider","confirmationNumber" -> HistoryService.Field.BOOKING_DETAILS;
+                case "amount","currency" -> HistoryService.Field.COST;
+                default -> HistoryService.Field.TIMING;
+            });
+        }
+        return List.copyOf(changed);
     }
 }

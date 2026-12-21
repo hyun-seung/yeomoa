@@ -13,7 +13,8 @@ public class ItineraryService {
     final JdbcTemplate db;
     final TripService trips;
     final ReservationService reservations;
-    ItineraryService(JdbcTemplate db,TripService trips,ReservationService reservations) {this.db=db;this.trips=trips;this.reservations=reservations;}
+    final HistoryService history;
+    ItineraryService(JdbcTemplate db,TripService trips,ReservationService reservations,HistoryService history) {this.db=db;this.trips=trips;this.reservations=reservations;this.history=history;}
 
     void authorize(String trip,String id,String actor,Object raw,boolean lock) {
         trips.member(trip,actor,"write",lock);
@@ -109,21 +110,37 @@ public class ItineraryService {
             db.update("UPDATE itinerary_entries SET day=?,title=?,place_id=?,place_name=?,local_time=?,zone=?,duration_minutes=?,position=? WHERE trip_id=? AND id=?",in.day(),in.title(),in.placeId(),name,in.time(),in.zone(),in.duration(),position,trip,id);
             if(!oldDay.equals(in.day()))order(trip,ids(trip,oldDay));
         }
-        return complete(trip,version,old==null?201:200);
+        MutationService.Reply reply=complete(trip,version,old==null?201:200);
+        List<HistoryService.Field> changed=old==null?List.of():changes(old,in);
+        if(old==null || !changed.isEmpty())history.append(trip,actor,old==null?HistoryService.Event.ITINERARY_CREATED:
+            changed.contains(HistoryService.Field.DAY)?HistoryService.Event.ITINERARY_MOVED:HistoryService.Event.ITINERARY_UPDATED,null,id,null,changed);
+        return reply;
     }
-    MutationService.Reply delete(String trip,String id,Object raw) {
+    static List<HistoryService.Field> changes(Map<String,Object> old,Plan in) {
+        List<HistoryService.Field> fields=new ArrayList<>();
+        if(!Objects.equals(old.get("title"),in.title()))fields.add(HistoryService.Field.IDENTITY);
+        if(!Objects.equals(old.get("day"),in.day()))fields.add(HistoryService.Field.DAY);
+        if(!Objects.equals(old.get("place_id"),in.placeId()))fields.add(HistoryService.Field.PLACE);
+        if(!Objects.equals(old.get("local_time"),in.time()) || !Objects.equals(old.get("zone"),in.zone()))fields.add(HistoryService.Field.TIMING);
+        if(!Objects.equals(old.get("duration_minutes"),in.duration()))fields.add(HistoryService.Field.DURATION);
+        return fields;
+    }
+    MutationService.Reply delete(String trip,String id,String actor,Object raw) {
         Map<String,Object> body=Input.object(raw,List.of("version"));long version=lockVersion(trip,body.get("version"));
         Map<String,Object> row=entry(trip,id);if(Boolean.TRUE.equals(row.get("deleted")))throw DomainFailure.notFound();
         db.update("UPDATE itinerary_entries SET deleted=true,position=NULL WHERE trip_id=? AND id=?",trip,id);
-        order(trip,ids(trip,(String)row.get("day")));return complete(trip,version,200);
+        order(trip,ids(trip,(String)row.get("day")));MutationService.Reply reply=complete(trip,version,200);
+        history.append(trip,actor,HistoryService.Event.ITINERARY_DELETED,null,id,null,List.of());return reply;
     }
-    MutationService.Reply reorder(String trip,Object raw) {
+    MutationService.Reply reorder(String trip,String actor,Object raw) {
         Map<String,Object> body=Input.object(raw,List.of("version","day","ids"));String day=day(body.get("day"));
         if(!(body.get("ids") instanceof List<?> values) || values.size()>MAX_ENTRIES)throw new DomainFailure(400,"INVALID_ORDER","해당 날짜의 전체 순서를 보내 주세요.");
         List<String> desired=values.stream().map(ItineraryService::reference).toList();long version=lockVersion(trip,body.get("version"));
         List<String> current=ids(trip,day);
         if(desired.size()!=current.size() || new HashSet<>(desired).size()!=desired.size() || !new HashSet<>(current).equals(new HashSet<>(desired)))throw new DomainFailure(409,"VERSION_CONFLICT","일정 구성이 달라졌어요. 최신 순서를 확인해 주세요.");
-        order(trip,desired);return complete(trip,version,200);
+        order(trip,desired);MutationService.Reply reply=complete(trip,version,200);
+        if(!current.equals(desired))history.append(trip,actor,HistoryService.Event.ITINERARY_REORDERED,null,null,day,List.of(HistoryService.Field.ORDER));
+        return reply;
     }
     static DomainFailure limit() {return new DomainFailure(409,"ITINERARY_LIMIT","여행당 일정은 최대 300개예요.");}
 }

@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {calendarDate, tripInput, taskInput, completion} from '../server/domain.mjs';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
 
 test('calendar dates preserve strings and distinguish real leap days and century rules', () => {
   for (const date of ['2028-02-29','2000-02-29','0001-01-01','9999-12-31']) assert.equal(calendarDate(date), date);
@@ -31,4 +33,35 @@ test('completion excludes N/A and stays finite when there is no denominator', ()
   assert.deepEqual(completion([{status:'na'}]), {done:0,total:0,percent:0});
   assert.deepEqual(completion(['done','todo','progress','na'].map(status => ({status}))), {done:1,total:3,percent:33});
   assert.deepEqual(completion([{status:'done'},{status:'na'}]), {done:1,total:1,percent:100});
+});
+
+const clientSource=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
+const historyContext=vm.createContext({});
+vm.runInContext(clientSource.slice(0,clientSource.indexOf('const statusNames'))+
+  clientSource.slice(clientSource.indexOf('const historyActions='),clientSource.indexOf('function renderHistory(')),historyContext);
+const historyRow=event=>historyContext.historyRow(event);
+
+test('history distinguishes booking, payment, moves, day order and neutral deleted labels without values', () => {
+  const base={id:'9007199254740999',occurredAt:'2026-12-21T02:03:04.567Z',actor:{displayName:'하린'},subject:{kind:'reservation',labelState:'current',label:'숙소'}};
+  const row=historyRow({...base,eventCode:'reservation.updated',fieldGroups:['booking_status','payment_status']});
+  assert.match(row,/예약 수정 · 예약 상태, 결제 상태/);
+  assert.match(row,/datetime="2026-12-21T02:03:04.567Z"/);
+  assert.match(row,/9007199254740999/);
+  for(const [code,text,subject] of [
+    ['reservation.cancelled','예약 취소',base.subject],
+    ['itinerary.moved','일정 날짜 이동',{kind:'itinerary',labelState:'current',label:'일정'}],
+    ['itinerary.deleted','삭제되었거나 확인할 수 없는 일정',{kind:'itinerary',labelState:'unavailable',label:'과거 비공개 제목'}],
+    ['itinerary.reordered','하루 일정 순서 변경',{kind:'day',labelState:'day',label:'2027-03-25 일정'}]
+  ]) {
+    const value=historyRow({...base,eventCode:code,subject,fieldGroups:[]});
+    assert.match(value,new RegExp(text));assert.doesNotMatch(value,/과거 비공개 제목|data-action|chevron/);
+  }
+});
+
+test('history escapes user strings and keeps unknown labels and invalid instants neutral', () => {
+  const payload='<img src=x onerror="alert(1)">';
+  const row=historyRow({id:'1',eventCode:payload,occurredAt:'invalid',actor:{displayName:payload},subject:{kind:'reservation',labelState:'current',label:payload},fieldGroups:['booking_status',payload]});
+  assert.doesNotMatch(row,/<img|<script|alert\(1\).*<\/script>/);
+  assert.match(row,/&lt;img/);assert.match(row,/공동 정보 변경 · 예약 상태, 기타 변경/);assert.match(row,/시각 확인 불가/);
+  assert.match(historyRow({subject:{kind:'reservation',labelState:'unavailable',label:payload}}),/확인할 수 없는 예약/);
 });
