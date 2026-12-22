@@ -154,6 +154,14 @@ function renderAuth() {
       <p class="form-error" role="alert"></p><div class="dialog-actions"><button class="primary" type="submit">${register ? '가입하고 시작하기' : '로그인'}</button>${button('auth-switch', register ? '로그인으로' : '계정 만들기', 'secondary')}</div></form></section>`;
 }
 
+function tripTools() {
+  const atlas = atlasLink(state.trip);
+  if (!state.expensesEnabled) return atlas;
+  return `<div class="trip-tools">${atlas}<a class="expense-link" href="expenses.html#trip/${encodeURIComponent(state.trip.id)}">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 8V5H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h16V9H5a2 2 0 0 1 0-4m16 7h-5v5h5"/></svg>
+    여행 경비와 정산 ${icon('arrow')}</a></div>`;
+}
+
 function atlasLink(trip) {
   if(!state.atlasEnabled)return '';
   const href=trip?'atlas.html#trip/'+encodeURIComponent(trip.id):'atlas.html#world';
@@ -219,7 +227,7 @@ function renderTrip() {
     return;
   }
   const bookings=upcomingReservations(state.reservations, globalThis.YeomoaMaps?.uniqueInstant), bookingsReady=state.resources.reservations?.status==='ready';
-  content.innerHTML=readOnly+ticket()+atlasLink(state.trip)+`<div class="columns"><section class="panel">${section('prep','출발 전 할 일')}${ready?progressBlock():''}${taskList}${canWrite()?button('add-task',icon('plus')+'할 일 추가','add'):`<a class="add" href="${tripHref('prep')}">준비 전체 보기 ${icon('right')}</a>`}</section><section class="panel">${section('bookings','다가오는 예약')}<div class="bookings">${resourceMessage('reservations','예약')}${bookingsReady?(bookings.length?bookings.map(bookingRow).join(''):empty('다가오는 예약이 없어요.','예약의 현지 날짜와 취소 상태를 기준으로 보여드려요.')):''}</div>${state.itineraryEnabled?`<a class="add" href="${tripHref('schedule')}" data-first-day="true">${icon('schedule')}첫날 일정 보기 ${icon('right')}</a>`:`<a class="add" href="${tripHref('bookings')}">예약 전체 보기 ${icon('right')}</a>`}</section></div>`+(state.placesEnabled?`<section class="saved">${section('map','저장한 장소',state.resources.places?.status==='ready'?state.places.length:'')}${resourceMessage('places','장소')}${state.resources.places?.status==='ready'?(state.places.length?`<div class="gallery">${state.places.slice(0,4).map(homePlace).join('')}</div>`:empty('첫 장소를 모아 보세요.','이름만 적어도 저장할 수 있어요.',`<a class="text-link" href="${tripHref('map')}">장소 열기 ${icon('right')}</a>`)):''}</section>`:'');
+  content.innerHTML=readOnly+ticket()+tripTools()+`<div class="columns"><section class="panel">${section('prep','출발 전 할 일')}${ready?progressBlock():''}${taskList}${canWrite()?button('add-task',icon('plus')+'할 일 추가','add'):`<a class="add" href="${tripHref('prep')}">준비 전체 보기 ${icon('right')}</a>`}</section><section class="panel">${section('bookings','다가오는 예약')}<div class="bookings">${resourceMessage('reservations','예약')}${bookingsReady?(bookings.length?bookings.map(bookingRow).join(''):empty('다가오는 예약이 없어요.','예약의 현지 날짜와 취소 상태를 기준으로 보여드려요.')):''}</div>${state.itineraryEnabled?`<a class="add" href="${tripHref('schedule')}" data-first-day="true">${icon('schedule')}첫날 일정 보기 ${icon('right')}</a>`:`<a class="add" href="${tripHref('bookings')}">예약 전체 보기 ${icon('right')}</a>`}</section></div>`+(state.placesEnabled?`<section class="saved">${section('map','저장한 장소',state.resources.places?.status==='ready'?state.places.length:'')}${resourceMessage('places','장소')}${state.resources.places?.status==='ready'?(state.places.length?`<div class="gallery">${state.places.slice(0,4).map(homePlace).join('')}</div>`:empty('첫 장소를 모아 보세요.','이름만 적어도 저장할 수 있어요.',`<a class="text-link" href="${tripHref('map')}">장소 열기 ${icon('right')}</a>`)):''}</section>`:'');
 }
 
 function renderPlaces() {
@@ -1239,6 +1247,7 @@ async function submitAuth(form) {
     state.memberRolesEnabled=data.features?.memberRoles===true;
     state.historyEnabled=data.features?.history===true;
     state.atlasEnabled=data.features?.atlas===true;
+    state.expensesEnabled=data.features?.expenses===true;
     restoreItineraryWrites();
     restorePlaceWrites();
     authMode = 'login';
@@ -1514,6 +1523,7 @@ async function start() {
     state.memberRolesEnabled=data.features?.memberRoles===true;
     state.historyEnabled=data.features?.history===true;
     state.atlasEnabled=data.features?.atlas===true;
+    state.expensesEnabled=data.features?.expenses===true;
     restoreItineraryWrites();
     restorePlaceWrites();
     await loadView();

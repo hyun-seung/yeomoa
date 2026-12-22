@@ -13,11 +13,12 @@ import org.springframework.stereotype.Component;
 @Component
 final class TripRoutes {
     private static final Pattern TRIP = Pattern.compile(
-        "/api/trips/([a-zA-Z0-9-]+)(?:/(tasks|members|invitations)(?:/([a-zA-Z0-9-]+))?)?");
+        "/api/trips/([a-zA-Z0-9-]+)(?:/(tasks|members|invitations|expenses|settlements)(?:/([a-zA-Z0-9-]+))?)?");
     private static final Pattern HISTORY = Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/history");
 
     private static final Pattern ATLAS = Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/atlas");
     private final AtlasService atlas;
+    private final ExpenseService expenses;
     private final TripService trips;
     private final PreparationService tasks;
     private final HistoryService history;
@@ -25,9 +26,10 @@ final class TripRoutes {
     private final ApiRequests requests;
     private final MutationService mutations;
 
-    TripRoutes(AtlasService atlas, TripService trips, PreparationService tasks, HistoryService history,
+    TripRoutes(ExpenseService expenses, AtlasService atlas, TripService trips, PreparationService tasks, HistoryService history,
                AuthenticationService auth, ApiRequests requests, MutationService mutations) {
         this.atlas = atlas;
+        this.expenses = expenses;
         this.trips = trips;
         this.tasks = tasks;
         this.history = history;
@@ -107,6 +109,7 @@ final class TripRoutes {
     private Object read(String trip, String actor, String collection, String id) {
         trips.member(trip, actor, "read", true);
         if (collection == null) return Map.of("trip", trips.get(trip, actor));
+        if (collection.equals("expenses") && id == null) return expenses.read(trip, actor);
         if (collection.equals("members") && id == null) return Map.of("members", trips.members(trip, actor));
         if (collection.equals("invitations") && id == null) {
             return Map.of("invitations", trips.pendingInvitations(trip, actor));
@@ -130,6 +133,15 @@ final class TripRoutes {
         trips.member(trip, actor, admin ? "admin" : "write", false);
         if ("tasks".equals(collection) && id != null) tasks.get(trip, id, actor, "write", true, false);
         Object raw = requests.body(request);
+        if ("expenses".equals(collection) || "settlements".equals(collection)) {
+            if (method.equals("POST") && id == null || method.equals("DELETE") && id != null
+                    || method.equals("PUT") && id != null && collection.equals("expenses")) {
+                return mutations.mutate(session, key, method, path, raw,
+                    () -> trips.member(trip, actor, "write", true),
+                    () -> expenses.write(trip, actor, collection, method, id, raw));
+            }
+            throw DomainFailure.notFound();
+        }
         if (collection == null && method.equals("PUT")) {
             return mutations.mutate(session, key, method, path, raw,
                 () -> trips.member(trip, actor, "write", true),

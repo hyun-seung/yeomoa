@@ -1,0 +1,323 @@
+(() => {
+  'use strict';
+  const { icon, esc, localToday, prettyDate } = YeomoaPresentation;
+  const book = document.querySelector('#book');
+  const notice = document.querySelector('#notice');
+  const dialog = document.querySelector('dialog');
+  const form = dialog.querySelector('form');
+  const trip = /^#trip\/([a-zA-Z0-9-]+)$/.exec(location.hash)?.[1];
+  const base = '/api/trips/' + trip;
+  const categories = { food:'식비', stay:'숙박', transport:'교통', activity:'관광', shopping:'쇼핑', other:'기타' };
+  const icons = { food:'food', stay:'stay', transport:'train', activity:'sight', shopping:'shopping', other:'bag' };
+  let session, data, currency, summary, draft, pending;
+  let busy = false, tab = 'list';
+  const names = new Map();
+  const who = id => esc(names.get(id));
+  const writable = () => data.trip.role !== 'viewer';
+  const button = (act, text, cls = '', id = '') =>
+    `<button type="button" data-act="${act}" data-id="${esc(id)}" class="${cls}">${text}</button>`;
+  function amount(value, code = currency) {
+    const [integer, fraction] = String(value).split('.');
+    return integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (fraction ? '.' + fraction : '') +
+      (code === 'KRW' ? '원' : ' ' + code);
+  }
+  function direction(b) {
+    if (!b || /^0(\.00)?$/.test(b.net)) return '정산 완료';
+    return b.net.startsWith('-') ? '보낼 돈' : '받을 돈';
+  }
+  const absolute = value => amount(value.replace(/^-/,''));
+  function showNames() {
+    names.clear();
+    const counts = new Map();
+    for (const {displayName} of data.members) counts.set(displayName, (counts.get(displayName) || 0) + 1);
+    for (const {id,displayName} of data.members) {
+      const suffix = counts.get(displayName) > 1 ? ' · ' + id.slice(0,6) : '';
+      names.set(id, displayName + suffix + (id === session.user.id ? ' (나)' : ''));
+    }
+  }
+
+  function spending(items) {
+    if (!items.length) return '<div class="empty">함께 쓴 돈을 기록해 보세요.<br>결제자와 나눌 사람을 고르면 정산액을 계산해 드려요.</div>';
+    let last;
+    return items.map(e => {
+      const day = last !== e.spentOn ? `<h3>${prettyDate(e.spentOn,true)}</h3>` : '';
+      last = e.spentOn;
+      const shares = Object.entries(e.shares);
+      return `${day}<details><summary class="row">
+        <span class="tile ${e.category}">${icon(icons[e.category])}</span>
+        <span class="grow"><b>${esc(e.title)}</b><small>${categories[e.category]} · ${who(e.payerId)} 결제 · ${shares.length}명</small></span>
+        <b class="sum">${amount(e.amount)}</b>${icon('down')}</summary>
+        <div class="detail">${shares.map(([id,n]) => `<div class="row"><span>${who(id)}</span><b>${amount(n)}</b></div>`).join('')}
+        ${writable() ? `<div class="actions">${button('delete','삭제','danger',e.id)}${button('edit',icon('edit')+'수정','light',e.id)}</div>` : ''}</div>
+      </details>`;
+    }).join('');
+  }
+  const transferLabel = t => `${who(t.senderId)} <span aria-label="보냄">→</span> ${who(t.recipientId)}`;
+  function settlement() {
+    if (!summary) return '<div class="empty">지출을 추가하면 동행자별로<br>보낼 돈과 받을 돈을 볼 수 있어요.</div>';
+    const {suggestions, balances} = summary;
+    const history = data.settlements.filter(t => t.currency === currency);
+    return `${suggestions.length ? suggestions.map((t,i) => `<div class="row transfer">
+      <div class="grow">${transferLabel(t)}<strong>${amount(t.amount)}</strong></div>
+      ${writable() ? button('pay','송금 기록','light',i) : ''}</div>`).join('') : `<p class="done">${icon('check')} ${currency} 정산이 끝났어요.</p>`}
+      <p class="hint">실제로 주고받은 돈만 기록해 주세요. 앱에서 송금되지는 않아요.</p>
+      <h3>동행자별 정산</h3>
+      ${balances.map(b => `<details><summary class="row">
+        <b class="grow">${who(b.userId)}</b><span class="sum">${direction(b)} ${direction(b)==='정산 완료'?'':absolute(b.net)}</span>${icon('down')}</summary>
+        <div class="detail">${[['결제',b.paid],['내 몫',b.share],['보낸 돈',b.sent],['받은 돈',b.received]].map(([k,v]) =>
+          `<div class="row"><span>${k}</span><b>${amount(v)}</b></div>`).join('')}</div></details>`).join('')}
+      ${history.length ? '<h3>송금 내역</h3>' : ''}
+      ${history.map(t=>`<div class="row transfer"><div class="grow">${transferLabel(t)}<strong>${amount(t.amount)}</strong>
+        <small>${new Date(t.createdAt).toLocaleDateString('ko-KR')} · ${who(t.recordedBy)} 기록</small></div>
+        ${writable()?button('undo','기록 취소','danger',t.id):''}</div>`).join('')}`;
+  }
+
+  function render() {
+    showNames();
+    summary = data.summary.find(s => s.currency === currency) || data.summary[0];
+    currency = summary?.currency || 'KRW';
+    const mine = summary?.balances.find(b => b.userId === session.user.id);
+    const items = data.expenses.filter(e => e.currency === currency);
+    const codes = data.summary.map(s=>s.currency);
+    book.innerHTML = `<div class="row title">
+      <div class="grow"><p>${esc(data.trip.name)}</p><h1>여행 경비</h1></div>
+      ${button('refresh','새로고침','subtle')}
+      ${writable()?button('add',icon('plus')+'지출 추가','primary'):'<span class="badge">열람 전용</span>'}
+    </div>
+    ${codes.length>1?`<div class="row codes">${codes.map(c=>button('currency',c,c===currency?'selected':'',c)).join('')}<small>통화별로 정산해요</small></div>`:''}
+    <section class="ticket">
+      <div><small>총 지출 · ${items.length}건</small><strong>${amount(summary?.total || '0')}</strong></div>
+      <div class="stub"><div><small>내 부담액</small><b>${amount(mine?.share || '0')}</b></div>
+      <div><small>${mine ? direction(mine) : '내 정산 잔액'}</small><b>${absolute(mine?.net || '0')}</b></div></div>
+    </section>
+    <div class="tabs">${button('list','지출 내역',tab==='list'?'selected':'')}${button('balance',writable()?'정산하기':'정산 내역',tab==='balance'?'selected':'')}</div>
+    <div class="columns">
+      <section class="panel ${tab==='list'?'':'fold'}"><h2>지출 내역</h2>${spending(items)}</section>
+      <section class="panel ${tab==='balance'?'':'fold'}"><h2>동행자 정산</h2>${settlement()}</section>
+    </div>`;
+    for (const el of book.querySelectorAll('.codes button,.tabs button')) el.setAttribute('aria-pressed',el.classList.contains('selected'));
+  }
+
+  async function request(url, init) {
+    const response = await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(20000),...init});
+    const body = await response.json();
+    if (!response.ok) throw Object.assign(new Error(body.error?.message), {status:response.status});
+    return body;
+  }
+  function fail(error) {
+    dialog.close();
+    book.replaceChildren();
+    data = draft = pending = null;
+    const msg = error.status === 401 ? '로그인하면 여행 경비를 볼 수 있어요.' :
+      [403,404].includes(error.status) ? '여행에 접근할 수 없거나 권한이 바뀌었어요.' : '경비를 불러오지 못했어요.';
+    notice.innerHTML = msg + (error.status===401?' <a href="/">로그인</a>':button('refresh','다시 불러오기','light'));
+  }
+  async function load(message = '') {
+    if (busy) return;
+    busy = true;
+    notice.textContent = '경비를 불러오고 있어요.';
+    try {
+      if (!trip) throw {status:404};
+      session = await request('/api/session');
+      if (!session.user) throw {status:401};
+      if (!session.features?.expenses) throw {status:404};
+      document.querySelector('#back').href = '/#trip/' + trip + '/home';
+      document.querySelector('#back').textContent = '← 여행 요약';
+      data = await request(base+'/expenses');
+      render();
+      notice.textContent = message;
+    } catch (error) { fail(error); }
+    finally { busy = false; }
+  }
+
+  function fields(e) {
+    const options = (pairs, selected) => pairs.map(([id,text])=>
+      `<option value="${esc(id)}" ${selected===id?'selected':''}>${esc(text)}</option>`).join('');
+    return `<label>지출 이름<input name="title" required maxlength="80" placeholder="예) 첫날 저녁 식사" value="${esc(e?.title)}" autofocus></label>
+      <div class="pair money"><label>결제 금액<input name="amount" inputmode="decimal" placeholder="0" value="${esc(e?.amount)}" required></label>
+        <label>통화<select name="currency">${options(Object.keys(data.currencies).map(c=>[c,c]),e?.currency||currency)}</select></label></div>
+      <div class="pair"><label>지출 날짜<input type="date" name="spentOn" required value="${e?.spentOn||localToday()}"></label>
+        <label>분류<select name="category">${options(Object.entries(categories),e?.category||'food')}</select></label></div>
+      <label>결제자<select name="payerId">${options([...names],e?.payerId||session.user.id)}</select></label>
+      <fieldset><legend>비용을 나눌 사람</legend>
+      ${[...names].map(([id,name])=>`<label class="person"><input type="checkbox" name="participants" value="${esc(id)}"
+        ${!e || Object.hasOwn(e.shares,id)?'checked':''}>${esc(name)}<b></b></label>`).join('')}
+      <p class="hint">선택한 사람끼리 똑같이 나눠요. 나머지가 생기면 위에 표시된 금액대로 나눠요.</p></fieldset>`;
+  }
+  function preview() {
+    if (!form.elements.currency) return;
+    const code = form.elements.currency.value;
+    const digits = data.currencies[code];
+    const value = form.elements.amount.value.trim();
+    const ids = new FormData(form).getAll('participants').sort();
+    const valid = (digits ? /^\d{1,15}(\.\d{1,2})?$/ : /^\d{1,15}$/).test(value);
+    const minor = valid ? BigInt((value.split('.')[0])+(value.split('.')[1]||'').padEnd(digits,'0')) : 0n;
+    for (const input of form.querySelectorAll('[name=participants]')) {
+      let label = '';
+      if (input.checked && minor > 0n) {
+        const n = BigInt(ids.length);
+        const part = minor/n + (BigInt(ids.indexOf(input.value)) < minor%n ? 1n : 0n);
+        const s = String(part).padStart(digits+1,'0');
+        label = amount(digits ? s.slice(0,-digits)+'.'+s.slice(-digits) : s,code);
+      }
+      input.nextElementSibling.textContent = label;
+    }
+  }
+  function party(label, field, candidates, selected) {
+    return `<label>${label}<select name="${field}">${candidates.map(b =>
+      `<option value="${esc(b.userId)}" ${selected===b.userId?'selected':''}>${who(b.userId)} · ${absolute(b.net)}</option>`).join('')}</select></label>`;
+  }
+  function openForm(act,id) {
+    const expense = data.expenses.find(e=>e.id===id);
+    const payment = act==='pay' ? summary.suggestions[Number(id)] : act==='undo' && data.settlements.find(t=>t.id===id);
+    const title = {add:'지출 추가',edit:'지출 수정',delete:'지출 삭제',pay:'송금 기록',undo:'송금 기록 취소'}[act];
+    const remove = act==='delete'||act==='undo';
+    draft = {act,id,version:data.version,payment};
+    pending = null;
+    let content;
+    if (remove) {
+      content = `<p>${payment?transferLabel(payment):esc(expense.title)} · ${amount(payment?.amount||expense.amount)}</p>
+        <p class="hint">${payment?'송금 기록을 취소하면 남은 정산액을 다시 계산해요.':'이 지출을 삭제해도 기존 송금 기록은 남아요. 정산액은 다시 계산해요.'}</p>`;
+    } else if (payment) {
+      const senders = summary.balances.filter(b=>b.net.startsWith('-'));
+      const recipients = summary.balances.filter(b=>!b.net.startsWith('-') && !/^0(\.00)?$/.test(b.net));
+      const parties = senders.length>1 || recipients.length>1
+        ? party('보낸 사람과 남은 금액','senderId',senders,payment.senderId)
+          + party('받은 사람과 남은 금액','recipientId',recipients,payment.recipientId)
+        : `<p>${transferLabel(payment)}</p>`;
+      content = `${parties}
+        <label>보낸 금액 (${currency})<input name="amount" inputmode="decimal" value="${payment.amount}" required autofocus></label>
+        <p class="hint">일부만 보냈다면 보낸 만큼 입력해 주세요. 실제 송금은 별도로 해야 해요.</p>`;
+    } else content = fields(expense);
+    form.innerHTML = `<div class="row"><h2 id="heading">${title}</h2>${button('close','닫기','subtle')}</div>
+      ${content}<div class="warning" role="alert"></div>
+      <button type="submit" class="${remove?'red':'primary'}">${remove?title:payment?'송금 내역 저장':'지출 저장'}</button>`;
+    preview();
+    dialog.showModal();
+  }
+  function payload() {
+    const input = new FormData(form);
+    const {act,id,version,payment} = draft;
+    let body = {version};
+    if (act==='pay') {
+      body = {...body,currency,amount:input.get('amount').trim(),
+        senderId:input.get('senderId') || payment.senderId,
+        recipientId:input.get('recipientId') || payment.recipientId};
+    } else if (act==='add'||act==='edit') {
+      if (!input.has('participants')) throw new Error('비용을 나눌 사람을 선택해 주세요.');
+      body = {...body,title:input.get('title'),spentOn:input.get('spentOn'),category:input.get('category'),
+        payerId:input.get('payerId'),participantIds:input.getAll('participants'),amount:input.get('amount').trim(),currency:input.get('currency')};
+    }
+    const method = act==='edit'?'PUT':act==='add'||act==='pay'?'POST':'DELETE';
+    const path = base + (payment?'/settlements':'/expenses') + (method==='POST'?'':'/'+id);
+    return {path,method,body};
+  }
+
+  async function save(event) {
+    event.preventDefault();
+    if (busy || !draft) return;
+    const warning = form.querySelector('.warning');
+    const submit = form.querySelector('[type=submit]');
+    warning.textContent = '';
+    try { pending ||= {...payload(), key:crypto.randomUUID()}; }
+    catch (error) { warning.textContent=error.message; return; }
+    busy = true;
+    const controls = [...form.querySelectorAll('input,select,button')];
+    controls.forEach(el=>el.disabled=true);
+    let result;
+    try {
+      const {path,method,body,key} = pending;
+      await request(path,{method,body:JSON.stringify(body),
+        headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrf,'Idempotency-Key':key}});
+      currency = body.currency || currency;
+      result = {add:'지출을 추가했어요.',edit:'지출을 수정했어요.',delete:'지출을 삭제했어요.',
+        pay:'송금 내역을 기록했어요.',undo:'송금 기록을 취소했어요.'}[draft.act];
+    } catch (error) {
+      if ([401,403].includes(error.status)) { fail(error); return; }
+      if (error.status===409 || error.status===404) {
+        pending = null;
+        warning.innerHTML = '다른 변경이 먼저 저장됐어요. 입력 내용은 유지됩니다. 최신 내역을 확인해 주세요.' +
+          button('compare','최신 내역 확인','light');
+        form.querySelector('[data-act=close]').disabled=false;
+      } else if (!error.status || error.status>=500 || error.status===408) {
+        warning.textContent='저장 여부를 확인하지 못했어요. 같은 내용으로 다시 시도해 주세요.';
+        submit.disabled = false;
+        submit.textContent = '저장 재시도';
+        form.querySelector('[data-act=close]').disabled=false;
+      } else {
+        pending = null;
+        controls.forEach(el=>el.disabled=false);
+        warning.textContent=error.message;
+      }
+    } finally { busy=false; }
+    if (result) {
+      pending = null;
+      dialog.close();
+      await load(result);
+    }
+  }
+  async function compare() {
+    busy = true;
+    form.querySelector('[data-act=close]').disabled = true;
+    const warning = form.querySelector('.warning');
+    try {
+      const latest = await request(base+'/expenses');
+      if (latest.trip.role==='viewer') throw {status:403};
+      const entry = latest.expenses.find(e=>e.id===draft.id);
+      data = latest;
+      render();
+      if (draft.act==='add'||(draft.act==='edit'&&entry)) {
+        const current = entry ? `${esc(entry.title)} · ${entry.spentOn} · ${categories[entry.category]} · ${amount(entry.amount,entry.currency)}
+          <br>결제자 ${who(entry.payerId)} · 참여자 ${Object.keys(entry.shares).map(who).join(', ')}`
+          : `최근 지출 · ${latest.expenses.slice(0,3).map(e=>esc(e.title)+' '+amount(e.amount,e.currency)).join(', ')||'없음'}`;
+        warning.innerHTML = `최신 내역<br>${current}<br>입력한 내용으로 저장하려면 확인 후 다시 저장해 주세요.`;
+        draft.version = latest.version;
+        form.querySelectorAll('input,select,button').forEach(el=>el.disabled=false);
+        form.querySelector('[type=submit]').textContent = '확인 후 다시 저장';
+      } else {
+        warning.textContent = '최신 내역을 불러왔어요. 닫고 변경된 금액과 대상을 다시 선택해 주세요.';
+      }
+    } catch (error) {
+      if ([401,403,404].includes(error.status)) fail(error);
+      else warning.innerHTML='새로고침에 실패했어요.'+button('compare','다시 시도','light');
+    } finally {
+      busy=false;
+      const close = form.querySelector('[data-act=close]');
+      if (close) close.disabled=false;
+    }
+  }
+
+  form.addEventListener('submit',save);
+  form.addEventListener('input',preview);
+  form.addEventListener('change',event=>{
+    if (['senderId','recipientId'].includes(event.target.name)) {
+      form.elements.amount.value = '';
+      form.elements.amount.focus();
+    }
+  });
+  dialog.addEventListener('cancel',event=>{ if (busy) event.preventDefault(); });
+  dialog.addEventListener('close',()=>{
+    if (dialog.open) return;
+    const uncertain = !!pending;
+    draft = pending = null;
+    form.replaceChildren();
+    if (uncertain) load('저장 여부를 내역에서 확인해 주세요.');
+  });
+  document.addEventListener('click',event=>{
+    const target=event.target.closest('[data-act]');
+    if (!target || busy) return;
+    const {act,id}=target.dataset;
+    if (act==='refresh') return load();
+    if (act==='close') return dialog.close();
+    if (act==='compare') return compare();
+    if (act==='currency' || act==='list' || act==='balance') {
+      if (act==='currency') currency=id;
+      else tab=act;
+      render();
+      book.querySelector('.'+(act==='currency'?'codes':'tabs')+' .selected').focus({preventScroll:true});
+    } else if (writable()) openForm(act,id);
+  });
+  window.addEventListener('hashchange',()=>location.reload());
+  window.addEventListener('pageshow',event=>{ if(event.persisted) location.reload(); });
+  load();
+})();
