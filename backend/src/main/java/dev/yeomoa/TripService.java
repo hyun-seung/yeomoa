@@ -11,7 +11,7 @@ public class TripService {
     final JdbcTemplate db;
     TripService(JdbcTemplate db) {this.db=db;}
     String member(String trip,String actor,String mode,boolean lock) {
-        Map<String,Object> m=Sql.one(db,"SELECT role FROM memberships WHERE trip_id=? AND user_id=?"+(lock?" FOR SHARE":""),trip,actor);
+        Map<String,Object> m=Sql.one(db,"SELECT role FROM memberships WHERE trip_id=? AND user_id=? AND NOT departed"+(lock?" FOR SHARE":""),trip,actor);
         if(m==null) throw DomainFailure.notFound();
         String role=(String)m.get("role");
         if(mode.equals("write") && role.equals("viewer")) throw new DomainFailure(403,"READ_ONLY","열람자는 변경할 수 없어요.");
@@ -22,12 +22,12 @@ public class TripService {
         TreeSet<String> ids=new TreeSet<>();ids.add(actor);if(other!=null) ids.add(other);
         for(String id:ids) {
             if(id.equals(actor)) member(trip,id,mode,true);
-            else if(Sql.one(db,"SELECT user_id FROM memberships WHERE trip_id=? AND user_id=? FOR SHARE",trip,id)==null)
+            else if(Sql.one(db,"SELECT user_id FROM memberships WHERE trip_id=? AND user_id=? AND NOT departed FOR SHARE",trip,id)==null)
                 throw new DomainFailure(400,"INVALID_ASSIGNEE","담당자는 현재 여행 참여자여야 해요.");
         }
     }
     List<Map<String,Object>> list(String actor) {
-        return db.queryForList("SELECT t.*,m.role FROM trips t JOIN memberships m ON m.trip_id=t.id WHERE m.user_id=? ORDER BY t.created_at DESC,t.id COLLATE \"C\"",actor).stream().map(Sql::publicRow).toList();
+        return db.queryForList("SELECT t.*,m.role,m.archived,m.archive_version,(SELECT count(*) FROM memberships a WHERE a.trip_id=t.id AND NOT a.departed) AS member_count FROM trips t JOIN memberships m ON m.trip_id=t.id WHERE m.user_id=? AND NOT m.departed ORDER BY t.created_at DESC,t.id COLLATE \"C\"",actor).stream().map(Sql::publicRow).toList();
     }
     Map<String,Object> get(String trip,String actor) {
         String role=member(trip,actor,"read",true);
@@ -37,12 +37,12 @@ public class TripService {
     }
     List<Map<String,Object>> members(String trip,String actor) {
         String role=member(trip,actor,"read",true);
-        return db.queryForList("SELECT u.id,u.display_name,m.role"+(role.equals("admin")?",m.version":"")+" FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.trip_id=? ORDER BY u.display_name COLLATE \"C\",u.id COLLATE \"C\"",trip).stream().map(Sql::publicRow).toList();
+        return db.queryForList("SELECT u.id,u.display_name,m.role"+(role.equals("admin")?",m.version":"")+" FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.trip_id=? AND NOT m.departed ORDER BY u.display_name COLLATE \"C\",u.id COLLATE \"C\"",trip).stream().map(Sql::publicRow).toList();
     }
     Map<String,Object> managedMember(String trip,String actor,String target) {
         member(trip,actor,"admin",true);
         if(actor.equals(target))throw new DomainFailure(403,"MEMBER_PROTECTED","자신의 권한은 변경할 수 없어요.");
-        Map<String,Object> m=Sql.one(db,"SELECT u.id,u.display_name,m.role,m.version FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.trip_id=? AND m.user_id=? AND m.role<>'admin' FOR UPDATE OF m",trip,target);
+        Map<String,Object> m=Sql.one(db,"SELECT u.id,u.display_name,m.role,m.version FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.trip_id=? AND m.user_id=? AND NOT m.departed AND m.role<>'admin' FOR UPDATE OF m",trip,target);
         if(m==null)throw DomainFailure.notFound();
         return Sql.publicRow(m);
     }
@@ -56,10 +56,13 @@ public class TripService {
         db.update("UPDATE memberships SET role=?,version=version+1 WHERE trip_id=? AND user_id=?",role,trip,target);
         return MutationService.Reply.of(200,Map.of("member",managedMember(trip,actor,target)),"member-role",trip);
     }
-    String replayMemberRole(String trip,String actor,String text) {
+    static String roleTarget(String text) {
         Map<?,?> body=tools.jackson.databind.json.JsonMapper.builder().build().readValue(text,Map.class);
         if(!(body.get("member") instanceof Map<?,?> m) || !(m.get("id") instanceof String target))throw DomainFailure.notFound();
-        return MutationService.json(Map.of("member",managedMember(trip,actor,target)));
+        return target;
+    }
+    String replayMemberRole(String trip,String actor,String text) {
+        return MutationService.json(Map.of("member",managedMember(trip,actor,roleTarget(text))));
     }
     record TripInput(String name,String destination,String start,String end,long version) {}
     TripInput input(Object body,boolean editing) {

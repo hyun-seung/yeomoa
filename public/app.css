@@ -807,3 +807,44 @@ dialog:has(.history-view){overscroll-behavior:contain}
 .trip-tools a{margin:0}
 .trip-tools .expense-link{background:#fff0d9;color:#814619}
 .trip-tools .expense-link:hover{background:#ffe7bf}
+
+/* Account settings and personal trip organization */
+.account-heading,.manage-row{display:flex;align-items:center;gap:14px}
+.account-heading{margin:20px 0;padding:16px;background:var(--mint);border-radius:16px;overflow-wrap:anywhere}
+.account-heading .avatar{width:44px;height:44px;flex:none;background:var(--g);color:white}
+.account-heading small{display:block;color:var(--sub);margin-top:4px}
+.manage-options{border-block:1px solid var(--line);margin:16px 0}
+.manage-row{width:100%;min-height:56px;padding:12px 4px;text-align:left;font-weight:600;color:var(--ink);background:none;border:0}
+.manage-row+.manage-row{border-top:1px solid var(--line)}
+.manage-row .icon{width:20px;height:20px;color:var(--g)}
+.manage-row .icon:last-child{margin-left:auto;color:var(--sub);width:16px}
+.manage-row:hover{color:var(--g);background:#f5faf7}
+.manage-summary,.form-fields label,.delete-warning{overflow-wrap:anywhere}
+.manage-summary strong{font-size:18px;color:var(--ink)}
+.withdraw-link{background:none;border:none;padding:10px 0;color:#984434;font-size:13px;text-decoration:underline;text-underline-offset:4px;margin-top:12px;min-height:44px}
+.delete-warning{color:#853b2e;padding:16px;background:#fff3ee;line-height:1.65;font-size:14px;border-radius:14px}
+.delete-warning ul{padding-left:20px;margin-block:8px}
+.delete-warning .check-label{display:flex;align-items:flex-start;gap:10px}
+.delete-warning input[type=checkbox]{flex:none;width:20px;height:20px;margin:2px 0 0}
+.destructive button.primary{background:#a33b2b;color:#fff}
+.destructive button.primary:hover{background:#862819}
+[data-account] .form-fields,[data-trip-manage] .form-fields{grid-template-columns:minmax(0,1fr)}
+[data-account] select,[data-account] label,[data-trip-manage] label{min-width:0;max-width:100%}
+.trip-filters{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:20px}
+.trip-filters button{border:1px solid var(--line);background:#fff;color:var(--sub);border-radius:24px;padding:9px 15px;min-height:42px;font-size:14px;font-weight:600}
+.trip-filters button[aria-pressed=true]{color:white;background:var(--g);border-color:var(--g)}
+.trip-filters span{font-size:12px;margin-left:3px;font-variant-numeric:tabular-nums}
+.trip-item{position:relative;min-width:0}
+.trip-item .trip-card{display:block;height:100%;overflow-wrap:anywhere}
+.trip-item .trip-cover>span:first-child{font-size:14px;letter-spacing:.01em;line-height:1.4}
+.trip-manage{position:absolute;right:14px;bottom:10px;min-width:60px;min-height:44px;font-size:14px;font-weight:600;border:0;background:transparent;color:var(--g);border-radius:12px}
+.trip-manage:hover{background:var(--mint)}
+.trip-item .trip-card-link{width:max-content;gap:8px;font-size:14px;font-weight:600}
+@media(max-width:660px){
+  .trip-grid{grid-template-columns:minmax(0,1fr);gap:16px}
+  .trip-filters{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+  .trip-filters button{padding:6px 0;font-size:13px;border-radius:14px}
+  .trip-filters span{display:block;margin:2px 0 0}
+  .trip-item .trip-cover{height:146px;padding:20px}
+  .trip-item .trip-cover>strong{font-size:56px}
+}

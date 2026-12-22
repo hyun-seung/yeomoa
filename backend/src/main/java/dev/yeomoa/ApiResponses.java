@@ -12,7 +12,7 @@ final class ApiResponses {
     static Map<String, Object> sessionBody(AuthenticationService.Login result) {
         Map<String, Object> body = new LinkedHashMap<>(result.body());
         body.put("features", Map.of("places", true, "itinerary", true, "maps", true,
-            "invitationManagement", true, "memberRoles", true, "history", true, "atlas", true, "expenses", true));
+            "invitationManagement", true, "memberRoles", true, "history", true, "atlas", true, "expenses", true, "accountManagement", true, "tripManagement", true));
         return body;
     }
 

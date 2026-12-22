@@ -57,6 +57,7 @@ public class MutationService {
         String type=(String)p.get("resource_type"), id=(String)p.get("resource_id");
         authorizeResource(actor,type,id,method);
         String text=(String)p.get("response_text");
+        if(type.equals("profile"))text=json(Map.of("user",authentication.user(actor)));
         if(type.equals("invitation"))text=trips.replayInvitation(actor,text);
         if(type.equals("member-role"))text=trips.replayMemberRole(id,actor,text);
         if(type.equals("membership"))text=json(Input.map("tripId",id,"role",trips.member(id,actor,"read",true)));
@@ -64,7 +65,9 @@ public class MutationService {
     }
     void authorizeResource(String actor,String type,String id,String method) {
         switch(type) {
-            case "atlas" -> trips.member(id,actor,"read",true);
+            case "profile" -> { if (!actor.equals(id)) throw DomainFailure.notFound(); }
+            case "trip-deletion" -> { /* Actor-scoped receipt contains only the completed deletion flag. */ }
+            case "archive", "atlas" -> trips.member(id,actor,"read",true);
             case "itinerary", "expenses" -> trips.member(id,actor,"write",true);
             case "place" -> {
                 Map<String,Object> row=Sql.one(db,"SELECT trip_id,deleted FROM places WHERE id=?",id);
@@ -91,7 +94,12 @@ public class MutationService {
         }
     }
     void save(String actor,String key,String fingerprint,Reply r) {
-        db.update("INSERT INTO idempotency VALUES(?,?,?,?,?,?,?)",actor,key,fingerprint,r.status(),r.text(),r.type(),r.id());
+        String stored = switch (r.type()) {
+            case "profile" -> "{}"; // reloaded from the active account on replay
+            case "member-role" -> json(Map.of("member",Map.of("id",TripService.roleTarget(r.text()))));
+            default -> r.text();
+        };
+        db.update("INSERT INTO idempotency VALUES(?,?,?,?,?,?,?)",actor,key,fingerprint,r.status(),stored,r.type(),r.id());
     }
     static String fingerprint(String method,String path,Object body) {
         return sha(json(Arrays.asList(method,path,body),true).getBytes(StandardCharsets.UTF_8));

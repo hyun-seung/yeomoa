@@ -114,6 +114,9 @@ public class WebConfiguration {
                     if(unsafe)auth.csrf(request,session);
                     String path=request.getRequestURI();
                     if(path.equals("/api/session") && method.equals("GET") && session==null)limiter.check("session:"+ip,60,60000);
+                    if(unsafe && session!=null && session.userId()!=null &&
+                        (path.equals("/api/account/password") || path.equals("/api/account")))
+                        limiter.check("reauth:"+session.userId(),10,900000);
                     if(List.of("/api/register","/api/login").contains(path) && method.equals("POST"))limiter.check("auth:"+ip,20,900000);
                 }
                 chain.doFilter(request,response);

@@ -11,9 +11,10 @@ test('여행 경비 공유, 응답 유실과 충돌, 통화별 부분 정산과 
       expect(res.ok(),path).toBeTruthy();
       return res.json();
     };
-    const account = await post('/api/register',{username:'ex-'+randomUUID(),password:randomUUID(),displayName});
+    const password = randomUUID();
+    const account = await post('/api/register',{username:'ex-'+randomUUID(),password,displayName});
     csrf = account.csrf;
-    return {post,id:account.user.id};
+    return {post,id:account.user.id,password};
   }
   const owner = await register(context.request,'서연');
   const {trip} = await owner.post('/api/trips',{name:'부산 바다 여행',destination:'부산',startDate:null,endDate:null});
@@ -162,6 +163,34 @@ test('여행 경비 공유, 응답 유실과 충돌, 통화별 부분 정산과 
       await expect(read.getByText('열람 전용')).toBeVisible();
       await expect(read.locator('.panel')).toHaveCount(2);
       await expect(read.locator('[data-act=add],[data-act=edit],[data-act=pay],[data-act=undo],[data-act=delete]')).toHaveCount(0);
+
+      const before = await ledger();
+      await page.goto('/#trips');
+      await page.locator('[data-action=trip-manage]').click();
+      await expect(page.locator('dialog [data-kind=delete]')).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await page.locator('[data-action=account]').click();
+      await page.locator('[data-action=withdraw-preview]').click();
+      const select = page.locator('select[data-handover]');
+      await expect(select).toHaveValue('');
+      await expect(page.locator('dialog .delete-warning')).toHaveCount(0);
+      await expect(select.locator('option').filter({hasText:'민준'})).toHaveText('민준');
+      await select.selectOption(member.id);
+      if (process.env.LIFECYCLE_ARTIFACTS) await page.screenshot({
+        path:process.env.LIFECYCLE_ARTIFACTS+'/'+info.project.name+'-handover.png'
+      });
+      await page.locator('dialog input[name=currentPassword]').fill(owner.password);
+      await page.locator('dialog input[name=confirm]').fill('회원 탈퇴');
+      await page.locator('dialog button[type=submit]').click();
+      await expect(page.locator('.auth-panel')).toContainText('탈퇴가 완료');
+      const after = await ledger();
+      expect(after.trip.role).toBe('admin');
+      expect(after.summary).toEqual(before.summary);
+      expect(after.members.map(m=>m.id)).not.toContain(owner.id);
+      await read.reload();
+      await expect(read.locator('#book')).toContainText('탈퇴한 동행');
+      await expect(read.locator('[data-act=add]').first()).toBeVisible();
+      await expect(read.locator('[data-act=edit]')).toHaveCount(0);
     } finally { await reader.close(); }
     expect(errors).toEqual([]);
   } finally { await other.dispose(); }

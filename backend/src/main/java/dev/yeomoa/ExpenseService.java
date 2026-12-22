@@ -177,6 +177,15 @@ final class ExpenseService {
         String date = Input.date(input.get("spentOn"));
         if (date == null) throw invalid("지출 날짜를 선택해 주세요.");
         String category = Input.choice(input.get("category"),CATEGORIES,"CATEGORY","지출 분류를 선택해 주세요.");
+        if (!create && Boolean.TRUE.equals(db.queryForObject("""
+            SELECT EXISTS (
+                SELECT 1 FROM memberships m WHERE m.trip_id=? AND m.departed AND m.user_id IN (
+                    SELECT payer_id FROM expenses WHERE trip_id=? AND id=?
+                    UNION ALL SELECT user_id FROM expense_shares WHERE trip_id=? AND expense_id=?
+                )
+            )
+            """, Boolean.class,trip,trip,id,trip,id)))
+            throw new DomainFailure(409,"HISTORICAL_EXPENSE","탈퇴한 동행이 포함된 지출은 수정할 수 없어요.");
         String payer = Input.text(input.get("payerId"),"결제자",100);
         if (!(input.get("participantIds") instanceof List<?> selected) || selected.isEmpty() || selected.size() > 100)
             throw invalid("비용을 나눌 동행자를 1~100명 선택해 주세요.");
@@ -184,7 +193,7 @@ final class ExpenseService {
         for (Object item : selected) {
             if (!(item instanceof String user) || !participants.add(user)) throw invalid("동행자 선택을 확인해 주세요.");
         }
-        var members = db.queryForList("SELECT user_id FROM memberships WHERE trip_id=?",String.class,trip);
+        var members = db.queryForList("SELECT user_id FROM memberships WHERE trip_id=? AND NOT departed",String.class,trip);
         if (!members.contains(payer) || !members.containsAll(participants)) throw invalid("현재 여행의 동행자만 선택할 수 있어요.");
         if (create) {
             db.update("INSERT INTO expenses(trip_id,id,title,spent_on,category,payer_id,currency,amount_minor) VALUES (?,?,?,?,?,?,?,?)",

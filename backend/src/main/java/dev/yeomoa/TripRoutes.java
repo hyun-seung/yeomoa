@@ -13,23 +13,25 @@ import org.springframework.stereotype.Component;
 @Component
 final class TripRoutes {
     private static final Pattern TRIP = Pattern.compile(
-        "/api/trips/([a-zA-Z0-9-]+)(?:/(tasks|members|invitations|expenses|settlements)(?:/([a-zA-Z0-9-]+))?)?");
+        "/api/trips/([a-zA-Z0-9-]+)(?:/(tasks|members|invitations|expenses|settlements|archive|copy)(?:/([a-zA-Z0-9-]+))?)?");
     private static final Pattern HISTORY = Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/history");
 
     private static final Pattern ATLAS = Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/atlas");
     private final AtlasService atlas;
     private final ExpenseService expenses;
     private final TripService trips;
+    private final TripLifecycle lifecycle;
     private final PreparationService tasks;
     private final HistoryService history;
     private final AuthenticationService auth;
     private final ApiRequests requests;
     private final MutationService mutations;
 
-    TripRoutes(ExpenseService expenses, AtlasService atlas, TripService trips, PreparationService tasks, HistoryService history,
+    TripRoutes(TripLifecycle lifecycle, ExpenseService expenses, AtlasService atlas, TripService trips, PreparationService tasks, HistoryService history,
                AuthenticationService auth, ApiRequests requests, MutationService mutations) {
         this.atlas = atlas;
         this.expenses = expenses;
+        this.lifecycle = lifecycle;
         this.trips = trips;
         this.tasks = tasks;
         this.history = history;
@@ -128,6 +130,20 @@ final class TripRoutes {
         String path = request.getRequestURI();
         String key = request.getHeader("Idempotency-Key");
 
+        if (id == null && collection == null && method.equals("DELETE")) {
+            Object raw = requests.body(request);
+            var result = mutations.mutate(session,key,method,path,raw,()->{},
+                ()->lifecycle.delete(trip,actor,raw));
+            lifecycle.drain();
+            return result;
+        }
+        if (id == null && ("archive".equals(collection) && method.equals("PUT")
+                || "copy".equals(collection) && method.equals("POST"))) {
+            trips.member(trip,actor,"read",false);
+            Object raw = requests.body(request);
+            return mutations.mutate(session,key,method,path,raw,()->trips.member(trip,actor,"read",false),
+                ()->"archive".equals(collection) ? lifecycle.archive(trip,actor,raw) : lifecycle.copy(trip,actor,raw));
+        }
         // Check access before reading the body. Recheck inside the transaction, including on replay.
         boolean admin = "invitations".equals(collection) || "members".equals(collection);
         trips.member(trip, actor, admin ? "admin" : "write", false);

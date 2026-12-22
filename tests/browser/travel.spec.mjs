@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 
-test('여행 생성, 준비 저장, 예약 및 일정 변경 이력', async ({ page, baseURL }) => {
+test('계정 관리, 여행 생성·복제·보관·삭제, 준비와 예약·일정 변경 이력', async ({ page, baseURL },info) => {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', route => {
@@ -18,7 +18,8 @@ test('여행 생성, 준비 저장, 예약 및 일정 변경 이력', async ({ p
   await action('auth-switch');
   await fill('displayName', '테스트 동행');
   await fill('username', 'ci-' + randomUUID());
-  await fill('password', randomUUID());
+  const password=randomUUID();
+  await fill('password', password);
   await page.getByRole('button', { name: '가입하고 시작하기' }).click();
   await action('create-trip');
   await fill('name', '부산 주말 여행');
@@ -61,5 +62,86 @@ test('여행 생성, 준비 저장, 예약 및 일정 변경 이력', async ({ p
   await expect(rows.nth(1)).toContainText('바닷가 숙소');
   await action('back-people');
   await expect(page.locator('[data-action="open-history"]')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.goto('/#trips');
+  const capture = async name => {
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+    if (!process.env.LIFECYCLE_ARTIFACTS) return;
+    await expect(page.locator('#toast.visible')).toHaveCount(0,{timeout:6500});
+    await page.screenshot({
+      path: `${process.env.LIFECYCLE_ARTIFACTS}/${info.project.name}-${name}.png`, fullPage:name==='trips'
+    });
+  };
+  await action('account');
+  await capture('settings');
+  await action('profile-edit');
+  await fill('displayName','산책하는 모아');
+  await save();
+  await expect(page.locator('.product-intro')).toContainText('산책하는 모아');
+  await action('trip-manage');
+  const option = kind => page.locator(`dialog [data-kind="${kind}"]`).click();
+  await option('archive');
+  await save();
+  await expect(page.locator('[data-filter="archive"]')).toHaveAttribute('aria-pressed','true');
+  await action('trip-manage');
+  await expect(page.locator('dialog [data-kind="archive"]')).toHaveText('보관 해제');
+  await option('archive');
+  await save();
+  await expect(page.locator('[data-filter="all"]')).toHaveAttribute('aria-pressed','true');
+  await action('trip-manage');
+  await option('copy');
+  await fill('name','부산 다시 가기');
+  await fill('startDate','2020-02-28');
+  await save();
+  await expect(page).toHaveURL(/\/home$/);
+  await tab('prep');
+  await expect(page.getByText('충전기 챙기기', {exact:true})).toBeVisible();
+  await page.goto('/#trips');
+  await expect(page.locator('.trip-card')).toHaveCount(2);
+  await capture('trips');
+  await page.locator('[data-filter="past"]').click();
+  await expect(page.locator('.trip-card')).toHaveCount(1);
+  await expect(page.locator('.trip-card')).toContainText('부산 다시 가기');
+  await action('trip-manage');
+  await capture('manage');
+  await option('delete');
+  await fill('name','잘못된 확인');
+  await save();
+  await expect(page.locator('dialog .form-error')).toContainText('정확히');
+  await fill('name','부산 다시 가기');
+  await save();
+  await expect(page.locator('dialog')).not.toBeVisible();
+  await expect(page.locator('[data-filter="past"]')).toContainText('0');
+  await action('account');
+  await action('withdraw-preview');
+  await expect(page.locator('dialog .delete-warning')).toContainText('부산 주말 여행');
+  await expect(page.locator('dialog .delete-warning')).not.toContainText('부산 다시 가기');
+  if (info.project.name==='mobile') {
+    await page.setViewportSize({width:320,height:680});
+    await capture('withdraw');
+    await page.locator('dialog input[type=checkbox]').check();
+    await fill('currentPassword',password);
+    await fill('confirm','회원 탈퇴');
+    await page.route('**/api/account', route=>route.fulfill({status:413,json:{error:{code:'BODY_TOO_LARGE'}}}),{times:1});
+    await save();
+    await expect(page.locator('dialog .form-error')).toContainText('탈퇴가 처리되지 않았어요');
+    await expect(page.locator('dialog [name=currentPassword]')).toHaveValue('');
+    await fill('currentPassword',password);
+    await save();
+    await expect(page.locator('.auth-panel')).toContainText('탈퇴가 완료');
+  } else {
+    await page.keyboard.press('Escape');
+    await action('account');
+    await action('password-edit');
+    const replacement = randomUUID();
+    await fill('currentPassword',password);
+    await fill('newPassword',replacement);
+    await fill('repeat',randomUUID());
+    await save();
+    await expect(page.locator('dialog .form-error')).toContainText('서로 달라요');
+    await fill('repeat',replacement);
+    await save();
+    await expect(page.locator('.auth-panel')).toContainText('새 비밀번호로 로그인');
+  }
   expect(errors).toEqual([]);
 });

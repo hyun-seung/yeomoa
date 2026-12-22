@@ -1,5 +1,5 @@
 // Only the public reader shell is cached. Never fall back for API or file requests.
-const CACHE = 'yeomoa-reader-v2'
+const CACHE = 'yeomoa-reader-v3'
 const SHELL = ['/offline.html', '/app.css', '/offline.js']
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()))

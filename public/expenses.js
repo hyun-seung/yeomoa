@@ -14,7 +14,7 @@
   let confirmedChange = '';
   let busy = false, tab = 'list';
   const names = new Map();
-  const who = id => esc(names.get(id));
+  const who = id => esc(names.get(id) || '탈퇴한 동행 · ' + id.slice(0,6));
   const writable = () => data.trip.role !== 'viewer';
   const button = (act, text, cls = '', id = '') =>
     `<button type="button" data-act="${act}" data-id="${esc(id)}" class="${cls}">${text}</button>`;
@@ -45,12 +45,13 @@
       const day = last !== e.spentOn ? `<h3>${prettyDate(e.spentOn,true)}</h3>` : '';
       last = e.spentOn;
       const shares = Object.entries(e.shares);
+      const historical = !names.has(e.payerId) || shares.some(([id])=>!names.has(id));
       return `${day}<details><summary class="row">
         <span class="tile ${e.category}">${icon(icons[e.category])}</span>
         <span class="grow"><b>${esc(e.title)}</b><small>${categories[e.category]} · ${who(e.payerId)} 결제 · ${shares.length}명</small></span>
         <b class="sum">${amount(e.amount)}</b>${icon('down')}</summary>
         <div class="detail">${shares.map(([id,n]) => `<div class="row"><span>${who(id)}</span><b>${amount(n)}</b></div>`).join('')}
-        ${writable() ? `<div class="actions">${button('delete','삭제','danger',e.id)}${button('edit',icon('edit')+'수정','light',e.id)}</div>` : ''}</div>
+        ${writable() ? `<div class="actions">${button('delete','삭제','danger',e.id)}${historical?'<small>탈퇴한 동행이 포함돼 기존 배분은 수정할 수 없어요.</small>':button('edit',icon('edit')+'수정','light',e.id)}</div>` : ''}</div>
       </details>`;
     }).join('');
   }

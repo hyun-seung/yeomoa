@@ -145,7 +145,11 @@ public class LegacyImport {
                 default->{where="id=?";ids=new Object[]{row.get("id")};}
             }
             Map<String,Object> actual=Sql.one(db,"SELECT * FROM "+table+" WHERE "+where,ids);
+            if(table.equals("users") && actual!=null && !Long.valueOf(1).equals(actual.remove("account_version")))
+                throw new IOException("Imported account default diverged");
             if(table.equals("memberships") && actual!=null) {
+                if(!Long.valueOf(1).equals(actual.remove("archive_version")) || !Boolean.FALSE.equals(actual.remove("archived"))
+                    || !Boolean.FALSE.equals(actual.remove("departed")))throw new IOException("Imported archive defaults diverged");
                 if(((Number)actual.get("version")).longValue()!=1)throw new IOException("Imported membership default diverged");
                 actual.remove("version");
             }

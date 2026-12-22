@@ -96,6 +96,7 @@ function clearIdentity(purge=true) {
   try {if(state.user)sessionStorage.removeItem('yeomoa-itinerary:'+state.user.id);}catch{}
   for (const key of uploadQueues.keys()) { try { sessionStorage.removeItem('yeomoa-upload:' + key); } catch {} }
   uploadQueues.clear();
+  tripFilter='all';
   identityId++;
   loadId++;
   Object.assign(state, {user:null, trip:null, trips:[], tasks:[], members:[],places:[],placesEnabled:false,itineraryEnabled:false,itinerary:null,mapsEnabled:false,reservations:[],reservation:null,attachments:[],resources:{},completion:{done:0,total:0,percent:0}});
@@ -168,10 +169,217 @@ function atlasLink(trip) {
   return `<a class="atlas-link" href="${href}">${icon('map')} ${trip?'여행 동선과 내 방문 기록':'내 여행 기록 지도'} ${icon('arrow')}</a>`;
 }
 
+function accountMenu() {
+  const user = state.user;
+  const identity = `<div class="account-heading"><span class="avatar">${esc(Array.from(user.displayName)[0])}</span>
+    <div><strong>${esc(user.displayName)}</strong><small>${esc(user.username)}</small></div></div>`;
+  const options = state.accountEnabled ? `<div class="manage-options">
+    ${button('profile-edit',icon('edit')+'표시 이름 수정'+icon('right'),'manage-row')}
+    ${button('password-edit',icon('lock')+'비밀번호 변경'+icon('right'),'manage-row')}
+  </div>` : '';
+  showDialog('내 계정',identity+options+`<div class="dialog-actions"><a class="secondary" href="#trips" data-action="close">내 여행</a>
+    ${state.trip?button('people','동행 관리','secondary'):''}${button('logout','로그아웃','primary')}</div>
+    ${state.accountEnabled?button('withdraw-preview','회원 탈퇴','withdraw-link'):''}`);
+}
+
+const currentPassword = '<label>현재 비밀번호<input name="currentPassword" type="password" autocomplete="current-password" required minlength="10" maxlength="128"></label>';
+function accountForm(kind) {
+  const profile = kind === 'profile';
+  const title = profile ? '표시 이름 수정' : '비밀번호 변경';
+  const intro = profile ? '동행자와 함께 보는 화면에 표시돼요. 로그인 아이디는 그대로 유지됩니다.' :
+    '변경하면 이 기기를 포함한 모든 기기에서 로그아웃돼요. 이 브라우저의 오프라인 저장본도 지워져요.';
+  const fields = profile ? `<label>표시 이름<input name="displayName" value="${esc(state.user.displayName)}" autocomplete="nickname" maxlength="30" required></label>` :
+    currentPassword+`<label>새 비밀번호<input name="newPassword" type="password" required minlength="10" maxlength="128" autocomplete="new-password" placeholder="10~128자"></label>
+      <label>새 비밀번호 확인<input name="repeat" type="password" required minlength="10" maxlength="128" autocomplete="new-password"></label>`;
+  showDialog(title,`<p>${intro}</p><form data-account="${kind}" data-version="${state.user.accountVersion}">
+    <div class="form-fields">${fields}</div>${formEnd(profile?'이름 저장':'변경하고 로그아웃')}</form>`);
+}
+
+async function withdrawalPreview() {
+  showDialog('회원 탈퇴','<p id="withdraw-loading" role="status">여행과 동행자를 확인하고 있어요.</p>');
+  const loading = dialog.querySelector('#withdraw-loading');
+  try {
+    const {user,managed} = await api('/api/account');
+    if (!loading.isConnected || !dialog.open || state.user?.id!==user.id) return;
+    const solo = managed.filter(t=>!t.others.length);
+    const shared = managed.filter(t=>t.others.length);
+    const successors = members => {
+      const names = new Map();
+      for (const m of members) names.set(m.displayName,(names.get(m.displayName)||0)+1);
+      return members.map(m=>{
+        const suffix = names.get(m.displayName)>1?' · '+m.id.slice(0,6):'';
+        return `<option value="${esc(m.id)}">${esc(m.displayName+suffix)}</option>`;
+      }).join('');
+    };
+    const handover = shared.map(t=>`<label>${esc(t.name)} · 새 관리자
+      <select data-handover="${esc(t.id)}" required><option value="">동행자 선택</option>
+      ${successors(t.others)}</select></label>`).join('');
+    showDialog('회원 탈퇴',`<p>아이디와 비밀번호, 개인 준비 항목과 방문 기록, 이 브라우저의 오프라인 저장본을 삭제하고 모든 기기에서 로그아웃해요. 탈퇴 후에는 복구할 수 없어요.</p>
+      <p>공동 여행의 예약·파일·일정·정산은 남고 이름은 ‘탈퇴한 동행’으로 바뀌어요. 다른 기기의 오프라인 사본은 직접 삭제해 주세요.</p>
+      <form data-account="withdraw" data-version="${user.accountVersion}" class="destructive">
+        <div class="form-fields">${shared.length?'<p class="hint">탈퇴 후 각 여행의 동행자와 초대를 관리할 사람을 선택해 주세요.</p>':''}${handover}
+          ${solo.length?`<div class="delete-warning"><b>함께 삭제되는 나만의 여행 ${solo.length}개</b>
+            <ul>${solo.map(t=>`<li>${esc(t.name)}</li>`).join('')}</ul>
+            <label class="check-label"><input type="checkbox" required>여행과 예약 파일, 경비 기록을 모두 삭제합니다.</label></div>`:''}
+          ${currentPassword}
+          <label>확인을 위해 ‘회원 탈퇴’를 입력해 주세요<input name="confirm" autocomplete="off" required></label>
+        </div>${formEnd('영구 탈퇴')}</form>`);
+    dialog.querySelector('[data-account]').managed = managed;
+  } catch(error) {
+    if (loading.isConnected && !expired(error)) loading.textContent=error.message;
+  }
+}
+
+async function saveAccount(form) {
+  const kind = form.dataset.account;
+  const identity = identityId;
+  const fields = new FormData(form);
+  const errorBox = form.querySelector('.form-error');
+  const body = { version:Number(form.dataset.version) };
+  if (kind==='profile') body.displayName = fields.get('displayName');
+  else {
+    body.currentPassword = fields.get('currentPassword');
+    if (kind==='password') {
+      body.newPassword = fields.get('newPassword');
+      if (body.newPassword!==fields.get('repeat')) {
+        errorBox.textContent='새 비밀번호가 서로 달라요.';
+        form.elements.repeat.focus();
+        return;
+      }
+    } else {
+      body.confirm = fields.get('confirm');
+      if (body.confirm!=='회원 탈퇴') { errorBox.textContent='회원 탈퇴를 정확히 입력해 주세요.';return; }
+      const choices = new Map([...form.querySelectorAll('[data-handover]')].map(el=>[el.dataset.handover,el.value]));
+      body.managed = form.managed.map(t=>({id:t.id,version:t.version,successor:choices.get(t.id)??null}));
+    }
+  }
+  const path = kind==='withdraw'?'/api/account':'/api/account/'+kind;
+  // Secret inputs must never become intent signatures or persistent retry records.
+  const key = kind==='profile' ? intentKey('profile',path,'PUT',body) : undefined;
+  setBusy(form,true);
+  errorBox.textContent='';
+  try {
+    const result=await api(path,{method:kind==='withdraw'?'DELETE':'PUT',body,key});
+    if (identity!==identityId) return;
+    if (kind==='profile') {
+      intents.delete('profile');
+      state.user=result.user;
+      if (form.isConnected) dialog.close();
+      toast('표시 이름을 변경했어요.');
+      await loadView();
+    } else {
+      clearIdentity(false);
+      authMode='login';
+      authNotice=kind==='withdraw'?'탈퇴가 완료됐어요.':'비밀번호를 변경했어요. 새 비밀번호로 로그인해 주세요.';
+      history.replaceState(null,'','#trips');
+      renderShell();
+      renderAuth();
+      await clearOfflineData();
+    }
+  } catch(error) {
+    if(identity!==identityId || !form.isConnected || expired(error)) return;
+    setBusy(form,false);
+    if (error.status===409) {
+      errorBox.innerHTML='계정이나 여행 정보가 바뀌었어요. 최신 내용을 확인한 뒤 다시 진행해 주세요. '+button('refresh-account','최신 정보 확인','secondary');
+    } else if (kind==='withdraw' && error.status===413) {
+      errorBox.textContent='관리 중인 여행의 인계 정보가 요청 크기 제한(16KB)을 넘었어요. 탈퇴가 처리되지 않았어요. 운영자에게 문의해 주세요.';
+    } else if (error.code==='NETWORK' && kind!=='profile') {
+      errorBox.innerHTML='변경 결과를 확인하지 못했어요. 로그인 상태를 다시 확인해 주세요. '+button('refresh-account','상태 확인','secondary');
+    } else errorBox.textContent=error.message;
+  } finally {
+    form.querySelectorAll('input[type=password]').forEach(el=>el.value='');
+  }
+}
+
+let tripFilter = 'all';
+function tripList() {
+  const today = localToday();
+  const groups = {all:[],active:[],past:[],archive:[]};
+  for (const trip of state.trips) {
+    if (trip.archived) groups.archive.push(trip);
+    else {
+      groups.all.push(trip);
+      groups[trip.endDate && trip.endDate<today ? 'past':'active'].push(trip);
+    }
+  }
+  const labels = {all:'내 목록',active:'예정·진행',past:'지난 여행',archive:'보관함'};
+  const tabs = state.tripManagement && state.trips.length ? `<div class="trip-filters" role="group" aria-label="여행 분류">
+    ${Object.entries(labels).map(([key,label])=>`<button type="button" data-action="trip-filter" data-filter="${key}" aria-pressed="${tripFilter===key}">${label} <span>${groups[key].length}</span></button>`).join('')}</div>` : '';
+  const trips = groups[tripFilter];
+  const blank = !state.trips.length ? empty('아직 여행이 없어요.', '첫 여행의 이름과 목적지를 정해 보세요.') :
+    tripFilter==='archive' ? empty('보관한 여행이 없어요.','여행 카드의 관리에서 내 목록만 정리할 수 있어요.') :
+    empty('여기에 표시할 여행이 없어요.', '다른 분류를 선택하거나 새 여행을 만들어 보세요.');
+  return tabs+(trips.length ? `<div class="trip-grid">${trips.map(trip => `<article class="trip-item">
+    <a class="trip-card" href="#trip/${esc(trip.id)}/home"><div class="trip-cover"><span>${esc(trip.destination)}</span><strong>GO.</strong><span class="cover-orbit" aria-hidden="true">${icon('plane')}</span></div>
+    <div class="trip-info"><h3>${esc(trip.name)}</h3><p>${esc(dateRange(trip))}</p><span class="trip-card-link">여행 열기 ${icon('arrow')}</span></div></a>
+    ${state.tripManagement?`<button type="button" class="trip-manage" data-action="trip-manage" data-id="${esc(trip.id)}" aria-label="${esc(trip.name)} 관리">관리</button>`:''}</article>`).join('')}</div>` : blank);
+}
+
+function tripManager(trip,kind) {
+  if (!trip) return;
+  const solo = trip.role==='admin' && trip.memberCount===1;
+  const archiveLabel = trip.archived?'보관 해제':'보관하기';
+  if (!kind) {
+    const row = (key,symbol,label)=>`<button type="button" class="manage-row" data-action="trip-option" data-id="${esc(trip.id)}" data-kind="${key}">${icon(symbol)}${label}${icon('right')}</button>`;
+    showDialog('여행 관리',`<p class="manage-summary"><strong>${esc(trip.name)}</strong><br>${esc(dateRange(trip))} · ${trip.memberCount}명</p>
+      <div class="manage-options">${row('archive','bookmark',archiveLabel)}${row('copy','clip','여행 복제')}</div>
+      <p class="hint">보관함은 나에게만 보여요. 보관해도 동행자의 목록과 권한은 그대로예요.</p>
+      ${solo?`<button type="button" class="withdraw-link" data-action="trip-option" data-id="${esc(trip.id)}" data-kind="delete">여행 삭제</button>`:'<p class="hint">함께 쓰는 여행은 삭제할 수 없어요.</p>'}`);
+    return;
+  }
+  const form = (title,fields,label)=>showDialog(title,`<form data-trip-manage="${kind}" data-id="${esc(trip.id)}" class="${kind==='delete'?'destructive':''}">
+    <div class="form-fields">${fields}</div>${formEnd(label)}</form>`);
+  if (kind==='archive') form(archiveLabel,`<p>‘${esc(trip.name)}’ 여행을 ${trip.archived?'내 여행 목록으로 다시 가져올까요?':'내 보관함으로 옮길까요? 언제든 다시 꺼낼 수 있어요.'}</p>`,archiveLabel);
+  if (kind==='copy') form('여행 복제',`<p>공동 준비 항목과 내 개인 준비 항목, 장소와 일정을 새 여행에 복사해요. 완료 상태·담당·기한과 Google 연결은 초기화돼요.</p>
+    <p class="hint">동행자, 예약과 파일, 경비, 방문 기록은 복사하지 않아요.</p>
+    <label>새 여행 이름<input name="name" maxlength="60" required value="${esc(Array.from(trip.name).slice(0,56).join(''))} 복사본"></label>
+    ${trip.startDate?`<label>새 출발일<input type="date" name="startDate" value="${esc(trip.startDate)}" required></label><small>여행 기간은 유지하고 일정 날짜를 함께 옮겨요.</small>`:'<small>날짜가 미정인 여행은 복제 후 기간을 정해 주세요.</small>'}`,'복제하기');
+  if (kind==='delete' && solo) form('여행 삭제',`<div class="delete-warning">예약 파일, 준비 항목, 방문 기록과 경비를 모두 삭제해요. 복구할 수 없어요. 오프라인에 저장한 여행이라면 먼저 기기 보관함에서 이 여행만 지워 주세요. 남겨 두면 다음 권한 확인 때 보관함 전체가 지워질 수 있어요.</div>
+    <label>확인을 위해 ‘${esc(trip.name)}’을 입력해 주세요<input name="name" autocomplete="off" required></label>`,'영구 삭제');
+}
+
+async function saveTripManagement(form) {
+  const trip = state.trips.find(t=>t.id===form.dataset.id);
+  const kind = form.dataset.tripManage;
+  const identity = identityId;
+  if (!trip) return;
+  const fields = new FormData(form);
+  const path = '/api/trips/'+trip.id+(kind==='delete'?'':'/'+kind);
+  const method = {archive:'PUT',copy:'POST',delete:'DELETE'}[kind];
+  const body = kind==='archive'?{archived:!trip.archived,version:trip.archiveVersion}:
+    {version:trip.version,name:fields.get('name')};
+  if (kind==='copy') body.startDate=fields.get('startDate');
+  const context = 'manage:'+trip.id+':'+kind;
+  const key = intentKey(context,path,method,body);
+  setBusy(form,true);
+  const box = form.querySelector('.form-error');
+  box.textContent='';
+  try {
+    const result = await api(path,{method,body,key});
+    if (identity!==identityId || !form.isConnected) return;
+    intents.delete(context);
+    dialog.close();
+    if (kind==='copy') {
+      tripFilter='all';
+      toast('새 여행에 복제했어요.');
+      location.hash='trip/'+result.trip.id+'/home';
+    } else {
+      if (kind==='archive') tripFilter=trip.archived?'all':'archive';
+      toast(kind==='delete'?'여행을 삭제했어요.':trip.archived?'보관을 해제했어요.':'내 보관함에 옮겼어요.');
+      await loadView();
+    }
+  } catch(error) {
+    if (identity!==identityId || !form.isConnected || expired(error)) return;
+    setBusy(form,false);
+    box.textContent=error.message;
+    if ([403,404,409].includes(error.status)) box.insertAdjacentHTML('beforeend',button('refresh-trips','목록 새로고침','secondary'));
+  }
+}
+
 function renderTrips() {
   content.innerHTML = `<section class="product-intro"><span class="eyebrow">LESS PLANNING. MORE TRAVEL.</span><h1>여행 준비부터 일정까지,<br><em>한곳에서 가볍게.</em></h1><p>${esc(state.user.displayName)}님, 다음 여행은 어디로 떠나나요?<br>날짜가 정해지지 않아도 준비를 시작할 수 있어요.</p></section>
     ${atlasLink()}<div class="section-heading trips-heading"><h2>나의 여행</h2>${button('create-trip', icon('plus') + '여행 만들기')}</div>
-    ${state.trips.length ? `<div class="trip-grid">${state.trips.map(trip => `<a class="trip-card" href="#trip/${esc(trip.id)}/home"><div class="trip-cover"><span>${esc(trip.destination)}</span><strong>GO.</strong><span class="cover-orbit" aria-hidden="true">${icon('plane')}</span></div><div class="trip-info"><h3>${esc(trip.name)}</h3><p>${esc(dateRange(trip))}</p><span class="trip-card-link">여행 열기 ${icon('arrow')}</span></div></a>`).join('')}</div>` : empty('아직 여행이 없어요.', '첫 여행의 이름과 목적지를 정해 보세요.')}<p class="hint">같은 서버에 접속한 동행자와 여행 정보를 함께 확인해요.</p>`;
+    ${tripList()}<p class="hint">같은 서버에 접속한 동행자와 여행 정보를 함께 확인해요.</p>`;
 }
 
 const isTokyo=()=>/(^|[ ·,\/])(?:도쿄|Tokyo|東京)(?=$|[ ·,\/])/i.test(state.trip.destination);
@@ -1202,6 +1410,7 @@ async function saveDomainForm(form, operation) {
     setBusy(form, false);
     closeDialog();
     toast(deleting ? '준비 항목을 삭제했어요.' : '저장했어요.');
+    if (tripForm && !tripId) tripFilter='all';
     if (tripForm && !tripId) location.hash = `trip/${data.trip.id}/home`;
     else await loadView();
   } catch (error) {
@@ -1247,6 +1456,8 @@ async function submitAuth(form) {
     state.memberRolesEnabled=data.features?.memberRoles===true;
     state.historyEnabled=data.features?.history===true;
     state.atlasEnabled=data.features?.atlas===true;
+    state.accountEnabled=data.features?.accountManagement===true;
+    state.tripManagement=data.features?.tripManagement===true;
     state.expensesEnabled=data.features?.expenses===true;
     restoreItineraryWrites();
     restorePlaceWrites();
@@ -1328,6 +1539,8 @@ document.addEventListener('submit', event => {
   const form = event.target;
   event.preventDefault();
   if (form.dataset.busy === 'true') return;
+  if (form.dataset.account) return void saveAccount(form);
+  if (form.dataset.tripManage) return void saveTripManagement(form);
   if (['trip-form','task-form'].includes(form.id)) void saveDomainForm(form, event.submitter?.value);
   if (form.id==='reservation-form') void saveReservation(form);
   if (form.id==='place-form') void savePlace(form,event.submitter?.value);
@@ -1361,6 +1574,21 @@ document.addEventListener('click', async event => {
   if (!target || target.disabled) {if(event.target.closest('[data-first-day]'))selectedDay=state.trip?.startDate||localToday();return;}
   const action = target.dataset.action;
   const form = target.closest('form');
+  if (state.user && state.accountEnabled) {
+    if (action==='profile-edit') accountForm('profile');
+    if (action==='password-edit') accountForm('password');
+    if (action==='withdraw-preview') void withdrawalPreview();
+    if (action==='refresh-account') location.reload();
+  }
+  if (state.user && state.tripManagement) {
+    if (action==='trip-filter') {
+      tripFilter=target.dataset.filter;
+      renderTrips();
+      content.querySelector('.trip-filters [aria-pressed=true]').focus({preventScroll:true});
+    }
+    if (action==='trip-manage' || action==='trip-option') tripManager(state.trips.find(t=>t.id===target.dataset.id),target.dataset.kind);
+    if (action==='refresh-trips') { closeDialog(); void loadView(true); }
+  }
   if(action==='open-history')openHistory();
   if(action==='back-people')backToPeople();
   if(['refresh-history','older-history','retry-history'].includes(action))void loadHistory(historyDialog,action==='older-history'||action==='retry-history'&&historyDialog?.failedOlder,true);
@@ -1409,7 +1637,7 @@ document.addEventListener('click', async event => {
     const task = state.tasks.find(task => task.id === target.dataset.id);
     if (task) showTaskForm(task.id, task.status === 'done' ? 'todo' : 'done');
   }
-  if (action === 'account' && state.user) showDialog('내 계정',`<p>${esc(state.user.displayName)}님으로 로그인했어요.</p><div class="dialog-actions"><a class="secondary" href="#trips">내 여행</a>${state.trip?button('people','동행 관리','secondary'):''}${button('logout','로그아웃','primary')}</div>`);
+  if (action === 'account' && state.user) accountMenu();
   if (action === 'people' && state.trip) {
     const identity=identityId,view=loadId,trip=state.trip.id;
     const returnFocus=dialog.open?opener:target;
@@ -1523,6 +1751,8 @@ async function start() {
     state.memberRolesEnabled=data.features?.memberRoles===true;
     state.historyEnabled=data.features?.history===true;
     state.atlasEnabled=data.features?.atlas===true;
+    state.accountEnabled=data.features?.accountManagement===true;
+    state.tripManagement=data.features?.tripManagement===true;
     state.expensesEnabled=data.features?.expenses===true;
     restoreItineraryWrites();
     restorePlaceWrites();

@@ -62,7 +62,7 @@ public class AuthenticationService {
     }
     Map<String,Object> user(String id) {
         if(id==null) return null;
-        Map<String,Object> u=Sql.one(db,"SELECT id,username,display_name FROM users WHERE id=?",id);
+        Map<String,Object> u=Sql.one(db,"SELECT id,username,display_name,account_version FROM users WHERE id=?",id);
         return u==null?null:Sql.publicRow(u);
     }
     Login session(Session existing) {
@@ -95,6 +95,10 @@ public class AuthenticationService {
             if(!register && (!passwords.matches(password,found==null?dummy:(String)found.get("credential")) || found==null)) throw new DomainFailure(401,"INVALID_CREDENTIALS","아이디 또는 비밀번호를 확인해 주세요.");
             hook.accept("passwordComplete");
             return transactions.execute(status -> {
+                // A concurrent rotation or withdrawal must supersede an already verified old password.
+                if (!register && Sql.one(db,"SELECT id FROM users WHERE id=? AND credential=? FOR SHARE",
+                        found.get("id"),found.get("credential")) == null)
+                    throw new DomainFailure(401,"INVALID_CREDENTIALS","아이디 또는 비밀번호를 확인해 주세요.");
                 current(session,true,true); // UPDATE from the outset: never upgrade a reader's session SHARE lock.
                 String id;
                 if(register) {

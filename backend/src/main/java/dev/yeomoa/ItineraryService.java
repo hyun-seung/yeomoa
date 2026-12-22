@@ -63,11 +63,7 @@ public class ItineraryService {
         if(day==null)throw new DomainFailure(400,"DAY_REQUIRED","일정을 넣을 날짜를 선택해 주세요.");return day;
     }
     record Plan(String title,String day,String placeId,String time,String zone,Integer duration,long version) {}
-    Plan input(Object raw) {
-        Map<String,Object> body=Input.object(raw,FIELDS);
-        String title=Input.text(body.get("title"),"일정 이름",100),day=day(body.get("day"));
-        String placeId=body.get("placeId")==null || body.get("placeId").equals("")?null:reference(body.get("placeId"));
-        String time=Input.optional(body.get("localTime"),"현지 시각",5),zone=Input.optional(body.get("zone"),"IANA 타임존",100);
+    static void validateLocalTime(String day,String time,String zone) {
         if((time==null)!=(zone==null))throw new DomainFailure(400,"PAIRED_TIME","시각과 IANA 타임존을 함께 입력하거나 모두 비워 주세요.");
         if(time!=null) {
             if(!time.matches("(?:[01][0-9]|2[0-3]):[0-5][0-9]"))throw new DomainFailure(400,"INVALID_LOCAL_TIME","현지 시각은 HH:mm으로 입력해 주세요.");
@@ -75,6 +71,13 @@ public class ItineraryService {
             // A civil clock value in a DST gap does not identify a real time. Overlaps remain local, with no inferred instant.
             if(ZoneId.of(zone).getRules().getValidOffsets(LocalDateTime.parse(day+"T"+time)).isEmpty())throw new DomainFailure(400,"INVALID_LOCAL_TIME","이 타임존에서 존재하지 않는 현지 시각이에요. 시각을 바꿔 주세요.");
         }
+    }
+    Plan input(Object raw) {
+        Map<String,Object> body=Input.object(raw,FIELDS);
+        String title=Input.text(body.get("title"),"일정 이름",100),day=day(body.get("day"));
+        String placeId=body.get("placeId")==null || body.get("placeId").equals("")?null:reference(body.get("placeId"));
+        String time=Input.optional(body.get("localTime"),"현지 시각",5),zone=Input.optional(body.get("zone"),"IANA 타임존",100);
+        validateLocalTime(day,time,zone);
         Integer duration=null;
         if(body.get("durationMinutes")!=null) {
             Object value=body.get("durationMinutes");

@@ -19,14 +19,18 @@ public class ApiController implements ErrorController {
     private final ApiRequests requests;
     private final StaticAssets assets;
     private final WebConfiguration.MapsSettings maps;
+    private final AccountService accounts;
+    private final MutationService mutations;
     private final TripRoutes trips;
     private final ItineraryRoutes itinerary;
     private final PlaceRoutes places;
     private final ReservationRoutes reservations;
 
-    ApiController(AuthenticationService auth, ApiRequests requests, StaticAssets assets,
+    ApiController(AccountService accounts, MutationService mutations, AuthenticationService auth, ApiRequests requests, StaticAssets assets,
                   WebConfiguration.MapsSettings maps, TripRoutes trips, ItineraryRoutes itinerary,
                   PlaceRoutes places, ReservationRoutes reservations) {
+        this.accounts = accounts;
+        this.mutations = mutations;
         this.auth = auth;
         this.requests = requests;
         this.assets = assets;
@@ -83,6 +87,23 @@ public class ApiController implements ErrorController {
         }
 
         if (session == null || session.userId() == null) throw DomainFailure.expired();
+        if (path.equals("/api/account") && method.equals("GET")) {
+            send(response,200,requests.read(session,()->accounts.preview(session.userId())));
+            return;
+        }
+        if (path.equals("/api/account/profile") && method.equals("PUT")) {
+            Object raw = requests.body(request);
+            send(response,mutations.mutate(session,request.getHeader("Idempotency-Key"),method,path,raw,
+                ()->{},()->accounts.profile(session.userId(),raw)),false);
+            return;
+        }
+        if (path.equals("/api/account/password") && method.equals("PUT")
+                || path.equals("/api/account") && method.equals("DELETE")) {
+            accounts.change(session,requests.body(request),method.equals("DELETE"));
+            response.setHeader("Set-Cookie",AuthenticationService.cookie("",0));
+            send(response,200,Map.of("loggedOut",true));
+            return;
+        }
         if (path.equals("/api/maps-config") && method.equals("GET")) {
             send(response, 200, requests.read(session, maps::client));
             return;
