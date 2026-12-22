@@ -8,17 +8,48 @@ name=yeomoa-spring-$(openssl rand -hex 8)-test
 db=$name-db
 app=$name-app
 runner=$name-runner
+base=
 cleanup() {
+  local result=$? cleanup_result=0
   # A busy shared Docker daemon must not hold an otherwise finished run open.
   node --input-type=module -e '
     import {spawnSync} from "node:child_process";
-    const [runner,app,db,name] = process.argv.slice(1);
-    for (const args of [["rm","-fv",runner,app,db],["network","rm",name],["image","rm",name+":local"]]) {
-      const result=spawnSync("docker",args,{timeout:15000,killSignal:"SIGKILL",encoding:"utf8"});
-      if(result.error || result.status!==0 && !/No such (container|network|image)|not found/i.test(result.stderr||""))process.stderr.write("Cleanup pending for disposable resource: "+args.slice(1).join(" ")+"\n");
+    import {createServer} from "node:net";
+    import {setTimeout as pause} from "node:timers/promises";
+    const [runner,app,db,name,base] = process.argv.slice(1);
+    const docker=(...args)=>spawnSync("docker",args,{timeout:15000,killSignal:"SIGKILL",encoding:"utf8"});
+    // Some resources may not have been created. Verify the final state even after an error.
+    docker("rm","-fv",runner,app,db);
+    docker("network","rm",name);
+    docker("image","rm",name+":local");
+    function pending(resource) {
+      console.error("Could not confirm cleanup:",name,resource);
+      process.exitCode=1;
     }
-  ' "$runner" "$app" "$db" "$name" || true
-  rm -rf -- "$work"
+    for (const [kind,...filters] of [
+      ["container","-a","--filter","name="+name],
+      ["network","--filter","name="+name],
+      ["image","--filter","reference="+name+":local"]
+    ]) {
+      const check=docker(kind,"ls","-q",...filters);
+      if(check.status!==0 || check.stdout.trim())pending(kind);
+    }
+    if(base) {
+      const port=Number(new URL(base).port);
+      const available=()=>new Promise(resolve=>{
+        const probe=createServer(socket=>socket.destroy());
+        probe.once("error",()=>resolve(false));
+        probe.listen(port,"127.0.0.1",()=>probe.close(()=>resolve(true)));
+      });
+      for(let attempt=0; !(await available()); attempt++){
+        if(attempt===10){pending("loopback port "+port);break;}
+        await pause(200);
+      }
+    }
+  ' "$runner" "$app" "$db" "$name" "${base:-}" || cleanup_result=1
+  rm -rf -- "$work" || cleanup_result=1
+  if (( result != 0 )); then exit "$result"; fi
+  exit "$cleanup_result"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
