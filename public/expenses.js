@@ -10,6 +10,8 @@
   const categories = { food:'식비', stay:'숙박', transport:'교통', activity:'관광', shopping:'쇼핑', other:'기타' };
   const icons = { food:'food', stay:'stay', transport:'train', activity:'sight', shopping:'shopping', other:'bag' };
   let session, data, currency, summary, draft, pending;
+  // Keep an acknowledged write visible until the ledger has been read successfully.
+  let confirmedChange = '';
   let busy = false, tab = 'list';
   const names = new Map();
   const who = id => esc(names.get(id));
@@ -110,12 +112,13 @@
     data = draft = pending = null;
     const msg = error.status === 401 ? '로그인하면 여행 경비를 볼 수 있어요.' :
       [403,404].includes(error.status) ? '여행에 접근할 수 없거나 권한이 바뀌었어요.' : '경비를 불러오지 못했어요.';
-    notice.innerHTML = msg + (error.status===401?' <a href="/">로그인</a>':button('refresh','다시 불러오기','light'));
+    notice.innerHTML = (confirmedChange ? `<strong>${esc(confirmedChange)}</strong> ` : '') +
+      msg + (error.status===401?' <a href="/">로그인</a>':button('refresh','다시 불러오기','light'));
   }
   async function load(message = '') {
     if (busy) return;
     busy = true;
-    notice.textContent = '경비를 불러오고 있어요.';
+    notice.textContent = confirmedChange || '경비를 불러오고 있어요.';
     try {
       if (!trip) throw {status:404};
       session = await request('/api/session');
@@ -125,7 +128,8 @@
       document.querySelector('#back').textContent = '← 여행 요약';
       data = await request(base+'/expenses');
       render();
-      notice.textContent = message;
+      notice.textContent = confirmedChange || message;
+      confirmedChange = '';
     } catch (error) { fail(error); }
     finally { busy = false; }
   }
@@ -252,8 +256,9 @@
     } finally { busy=false; }
     if (result) {
       pending = null;
+      confirmedChange = result;
       dialog.close();
-      await load(result);
+      await load();
     }
   }
   async function compare() {

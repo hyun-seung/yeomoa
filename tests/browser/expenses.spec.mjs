@@ -47,6 +47,7 @@ test('여행 경비 공유, 응답 유실과 충돌, 통화별 부분 정산과 
     },{times:1});
     await submit();
     await expect(page.locator('.warning')).toContainText('저장 여부');
+    await expect(page.locator('#notice')).not.toContainText('지출을 추가했어요.');
     await submit();
     await expect(page.locator('.ticket')).toContainText('18,000원');
     expect((await ledger()).expenses).toHaveLength(1);
@@ -59,8 +60,34 @@ test('여행 경비 공유, 응답 유실과 충돌, 통화별 부분 정산과 
     await expect(page.locator('.warning')).toContainText('다른 변경');
     await act('compare');
     await expect(field('amount')).toHaveValue('38000');
+
+    // The PUT succeeds, but the session read and then the ledger read fail.
+    // Retrying the refresh must never submit a second write.
+    const writes = [];
+    const trackWrites = request=>{
+      if (request.method()!=='GET' && new URL(request.url()).pathname.startsWith(base+'/')) {
+        writes.push(request.method());
+      }
+    };
+    page.on('request',trackWrites);
+    await page.route('/api/session',route=>route.abort(),{times:1});
+    await page.route(base+'/expenses',route=>route.fulfill({status:503,json:{}}),{times:1});
     await submit();
+    const notice = page.locator('#notice');
+    const refresh = notice.getByRole('button',{name:'다시 불러오기'});
+    for (let attempt=0;attempt<2;attempt++) {
+      await expect(notice).toContainText('지출을 수정했어요.');
+      await expect(notice).toContainText('경비를 불러오지 못했어요.');
+      await expect(page.locator('#book')).toBeEmpty();
+      await expect(page.locator('dialog')).not.toBeVisible();
+      await refresh.click();
+    }
     await expect(page.locator('.ticket')).toContainText('38,000원');
+    await expect(notice).toHaveText('지출을 수정했어요.');
+    page.off('request',trackWrites);
+    expect(writes).toEqual(['PUT']);
+    await act('refresh');
+    await expect(notice).toBeEmpty();
     await page.locator('[data-id="USD"]').click();
     await expect(page.locator('.ticket')).toContainText('10.01 USD');
     await page.locator('[data-id="KRW"]').click();
@@ -69,8 +96,13 @@ test('여행 경비 공유, 응답 유실과 충돌, 통화별 부분 정산과 
     await expect(page.locator('.transfer strong')).toHaveText('19,000원');
     await act('pay');
     await field('amount').fill('9000');
+    await page.route(base+'/expenses',route=>route.abort(),{times:1});
     await submit();
+    await expect(notice).toContainText('송금 내역을 기록했어요.');
+    await expect(notice).toContainText('경비를 불러오지 못했어요.');
+    await refresh.click();
     await expect(page.locator('.ticket')).toContainText('10,000원');
+    expect((await ledger()).settlements).toHaveLength(1);
     await snap('balance');
     await page.reload();
     if (mobile) await act('balance');

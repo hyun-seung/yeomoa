@@ -317,6 +317,49 @@ class ApiIntegrationTest {
         assertTrue(rows(a.get(path).data(),"summary").isEmpty());
     }
 
+    @Test void concurrentSettlementAndExpenseEditCommitOnlyOneLedgerChange() throws Exception {
+        Client owner = actor(null,null);
+        String tr = trip(owner), base = "/api/trips/"+tr, path = base+"/expenses";
+        Client editor = actor("editor",tr);
+        Result created = owner.write("POST",path,expense(owner.id,List.of(editor.id),"KRW","12000",1));
+        assertEquals(201,created.status());
+        String editPath = path+"/"+created.data().get("id");
+        var edit = expense(owner.id,List.of(editor.id),"KRW","4000",2);
+        var payment = Input.map("version",2,"currency","KRW","senderId",editor.id,
+            "recipientId",owner.id,"amount","9000");
+
+        // Both requests are valid at v2. The reduced expense would no longer allow this payment.
+        var start = new CyclicBarrier(2);
+        Result edited, paid;
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var update = pool.submit(() -> {
+                start.await(5,TimeUnit.SECONDS);
+                return owner.write("PUT",editPath,edit);
+            });
+            var transfer = pool.submit(() -> {
+                start.await(5,TimeUnit.SECONDS);
+                return editor.write("POST",base+"/settlements",payment);
+            });
+            edited = update.get();
+            paid = transfer.get();
+        }
+        boolean paymentWon = paid.status() == 201;
+        assertEquals(paymentWon ? 409 : 200,edited.status());
+        assertEquals(paymentWon ? 201 : 409,paid.status());
+        assertEquals("VERSION_CONFLICT",(paymentWon ? edited : paid).item("error").get("code"));
+
+        var ledger = owner.get(path).data();
+        assertEquals(3,((Number)ledger.get("version")).intValue());
+        var expenses = rows(ledger,"expenses");
+        var payments = rows(ledger,"settlements");
+        assertEquals(1,expenses.size());
+        assertEquals(paymentWon ? "12000" : "4000",expenses.getFirst().get("amount"));
+        assertEquals(paymentWon ? 1 : 0,payments.size());
+        if (paymentWon) assertEquals(paid.data().get("id"),payments.getFirst().get("id"));
+        assertEquals(List.of(Map.of("senderId",editor.id,"recipientId",owner.id,"amount",paymentWon ? "3000" : "4000")),
+            rows(ledger,"summary").getFirst().get("suggestions"));
+    }
+
     @Test void firstExpenseRaceHasOneWinner() throws Exception {
         Client a=actor(null,null);
         String tr=trip(a), path="/api/trips/"+tr+"/expenses";
