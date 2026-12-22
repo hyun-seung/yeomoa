@@ -848,3 +848,49 @@ dialog:has(.history-view){overscroll-behavior:contain}
   .trip-item .trip-cover{height:146px;padding:20px}
   .trip-item .trip-cover>strong{font-size:56px}
 }
+
+/* Transfer responsibility without leaving the travel group. */
+.transfer-entry,.transfer-trip,.transfer-confirm{border-radius:14px;background:var(--mint);padding:16px}
+.transfer-entry{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-top:16px}
+.transfer-entry strong{color:var(--g);font-size:15px}
+.transfer-entry p,.transfer-confirm p{margin:4px 0 0;font-size:13px;line-height:1.55;color:var(--sub)}
+.transfer-entry button{min-height:44px}
+#transfer-form{overflow-wrap:anywhere}
+#transfer-form .transfer-trip{display:flex;align-items:center;gap:10px;margin:20px 0;color:var(--g)}
+.transfer-trip .icon{width:22px;height:22px;flex:none}
+#transfer-form select{max-width:100%;min-width:0}
+.transfer-details{padding:6px 0 12px}
+#transfer-form .transfer-details p{margin:12px 0;font-size:14px;line-height:1.65}
+#transfer-form .transfer-confirm p{font-size:12px;line-height:1.5;margin:0 0 10px}
+#transfer-form .transfer-confirm label{display:flex;align-items:flex-start;gap:10px;line-height:1.6;font-weight:600;cursor:pointer}
+#transfer-form input[type=checkbox]{flex:none;width:20px;height:20px;min-height:20px;padding:0;margin:2px 0 0;accent-color:var(--g)}
+#transfer-form .form-error:empty{display:none}
+@media(max-width:385px){
+  .transfer-entry button{width:100%}
+  #transfer-form .transfer-trip{padding:12px;margin:14px 0}
+  #transfer-form .transfer-details{padding-bottom:6px}
+  #transfer-form .transfer-details p{margin:8px 0}
+  #transfer-form .dialog-actions{margin-top:16px}
+  #transfer-form .dialog-actions button{flex:1 0 auto;padding-inline:10px}
+}
+
+/* Ending one trip membership is separate from changing an editing role. */
+.exit-link{display:block;min-height:44px;margin-top:6px;padding:6px 2px;background:none;border:0;color:#963d2e;font-size:14px;font-weight:600;text-decoration:underline;text-underline-offset:4px}
+.member-role-edit[hidden]+.exit-link{display:none}
+.member-role-rows .exit-link{margin-left:auto}
+#member-exit-form{overflow-wrap:anywhere}
+#member-exit-form .exit-summary{display:grid;gap:10px;padding:16px;margin:18px 0;background:#f3f7f5;border-radius:14px;color:var(--ink)}
+.exit-summary>div{display:grid;gap:4px;border-top:1px solid var(--line);padding-top:12px}
+.exit-summary span,.exit-summary small{color:var(--sub);font-size:13px}
+#member-exit-form p{font-size:14px;line-height:1.6;margin:12px 0}
+#member-exit-form .hint{font-size:13px}
+#member-exit-form .exit-confirm{display:flex;gap:10px;align-items:flex-start;margin-top:18px;padding:14px;color:#843527;background:#fff3ee;border-radius:12px;line-height:1.55;cursor:pointer}
+#member-exit-form input[type=checkbox]{flex:none;width:20px;height:20px;min-height:20px;padding:0;margin:1px 0 0;accent-color:#963d2e}
+#member-exit-form .form-error:empty{display:none}
+#member-exit-form .dialog-actions button:disabled{background:#e1e8e4;color:#465953}
+@media(max-width:385px){
+  #member-exit-form .exit-summary{padding:12px;margin:12px 0}
+  #member-exit-form p{margin:8px 0}
+  #member-exit-form .dialog-actions{margin-top:14px}
+  #member-exit-form .dialog-actions button{padding-inline:10px;flex:1 0 auto}
+}

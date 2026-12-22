@@ -102,6 +102,30 @@ class HistoryTest {
         db.update("DELETE FROM memberships WHERE trip_id=? AND user_id=?",trip,viewer.id);assertEquals(404,viewer.get(path(trip)+"?cursor="+cursor).status());
         db.update("DELETE FROM memberships WHERE trip_id=? AND user_id=?",trip,c.id);var row=events(editor.get(path(trip))).getFirst();assertNull(object(row,"actor").get("id"));assertEquals("이전 동행자",object(row,"actor").get("displayName"));
     }
+    @Test void formerActorIsAnonymousUntilRejoiningAndAfterRemoval() throws Exception {
+        var admin=fixture.actor(null,null);
+        String trip=fixture.trip(admin), b=base(trip);
+        var editor=fixture.actor("editor",trip);
+        fixture.reservation(editor,trip);
+        var event=events(admin.get(path(trip))).getFirst();
+        assertEquals(editor.id,object(event,"actor").get("id"));
+        assertEquals(200,editor.write("POST",b+"/leave",Map.of("version",1)).status());
+        assertEquals(200,editor.write("PUT","/api/account/profile",
+            Map.of("version",1,"displayName","다른 여행에서 쓰는 이름")).status());
+        var anonymous=Input.map("id",null,"displayName","이전 동행자");
+        var hidden=events(admin.get(path(trip))).getFirst();
+        assertEquals(event.get("id"),hidden.get("id"));
+        assertEquals(anonymous,object(hidden,"actor"));
+
+        var invitation=admin.write("POST",b+"/invitations",Map.of("role","viewer")).item("invitation");
+        assertEquals(200,editor.write("POST","/api/invitations/accept",Map.of("token",invitation.get("token"))).status());
+        assertEquals(Map.of("id",editor.id,"displayName","다른 여행에서 쓰는 이름"),
+            object(events(admin.get(path(trip))).getFirst(),"actor"));
+        assertEquals(200,admin.write("POST",b+"/remove-member",
+            Map.of("memberId",editor.id,"version",3,"adminVersion",1)).status());
+        assertEquals(anonymous,object(events(admin.get(path(trip))).getFirst(),"actor"));
+    }
+
     @Test void keysetTiesInsertionsStrictCursorsAndBounds() throws Exception {
         var c=fixture.actor(null,null);String trip=fixture.trip(c);for(int i=0;i<6;i++)create(c,trip,Map.of("title","합성 "+i,"type","stay"));
         db.update("UPDATE trip_history SET occurred_at=1700000000000");var first=c.get(path(trip)+"?limit=2");var rows=events(first);assertEquals(2,rows.size());String cursor=(String)first.data().get("nextCursor");

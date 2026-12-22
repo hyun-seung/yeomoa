@@ -148,6 +148,7 @@ public class LegacyImport {
             if(table.equals("users") && actual!=null && !Long.valueOf(1).equals(actual.remove("account_version")))
                 throw new IOException("Imported account default diverged");
             if(table.equals("memberships") && actual!=null) {
+                if(!Long.valueOf(0).equals(actual.remove("rejoin_after")))throw new IOException("Imported exit default diverged");
                 if(!Long.valueOf(1).equals(actual.remove("archive_version")) || !Boolean.FALSE.equals(actual.remove("archived"))
                     || !Boolean.FALSE.equals(actual.remove("departed")))throw new IOException("Imported archive defaults diverged");
                 if(((Number)actual.get("version")).longValue()!=1)throw new IOException("Imported membership default diverged");
@@ -155,6 +156,7 @@ public class LegacyImport {
             }
             if(table.equals("invitations") && actual!=null) {
                 if(!(actual.get("id") instanceof String) || ((Number)actual.get("version")).longValue()!=1 || actual.get("revoked_at")!=null)throw new IOException("Imported invitation defaults diverged");
+                if(!(actual.remove("issue_order") instanceof Long order) || order<=0)throw new IOException("Imported invitation order missing");
                 actual.remove("id");actual.remove("version");actual.remove("revoked_at");
             }
             if(actual==null || !MutationService.json(Sql.publicRow(actual),true).equals(MutationService.json(expected,true)))throw new IOException("Imported record divergence");

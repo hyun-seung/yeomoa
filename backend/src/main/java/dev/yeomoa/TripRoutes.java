@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
 @Component
 final class TripRoutes {
     private static final Pattern TRIP = Pattern.compile(
-        "/api/trips/([a-zA-Z0-9-]+)(?:/(tasks|members|invitations|expenses|settlements|archive|copy)(?:/([a-zA-Z0-9-]+))?)?");
+        "/api/trips/([a-zA-Z0-9-]+)(?:/(tasks|members|invitations|expenses|settlements|archive|copy|admin-transfer|leave|remove-member)(?:/([a-zA-Z0-9-]+))?)?");
     private static final Pattern HISTORY = Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/history");
 
     private static final Pattern ATLAS = Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/atlas");
@@ -112,7 +112,8 @@ final class TripRoutes {
         trips.member(trip, actor, "read", true);
         if (collection == null) return Map.of("trip", trips.get(trip, actor));
         if (collection.equals("expenses") && id == null) return expenses.read(trip, actor);
-        if (collection.equals("members") && id == null) return Map.of("members", trips.members(trip, actor));
+        if (collection.equals("members") && id == null) return Map.of(
+            "members", trips.members(trip, actor), "selfVersion", trips.membershipVersion(trip,actor));
         if (collection.equals("invitations") && id == null) {
             return Map.of("invitations", trips.pendingInvitations(trip, actor));
         }
@@ -136,6 +137,21 @@ final class TripRoutes {
                 ()->lifecycle.delete(trip,actor,raw));
             lifecycle.drain();
             return result;
+        }
+        if (id == null && method.equals("POST") && ("leave".equals(collection) || "remove-member".equals(collection))) {
+            boolean removing = "remove-member".equals(collection);
+            if (removing) trips.member(trip,actor,"admin",false);
+            Object raw = requests.body(request);
+            return mutations.mutate(session,key,method,path,raw,()->{
+                if (removing) trips.member(trip,actor,"admin",false);
+            },()->lifecycle.exit(trip,actor,removing,raw));
+        }
+        if (id == null && "admin-transfer".equals(collection) && method.equals("POST")) {
+            // A successful handover leaves the caller an editor, so allow receipt lookup by a current member.
+            trips.member(trip,actor,"read",false);
+            Object raw = requests.body(request);
+            return mutations.mutate(session,key,method,path,raw,()->trips.member(trip,actor,"read",false),
+                ()->lifecycle.transfer(trip,actor,raw));
         }
         if (id == null && ("archive".equals(collection) && method.equals("PUT")
                 || "copy".equals(collection) && method.equals("POST"))) {

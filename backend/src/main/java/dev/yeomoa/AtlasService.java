@@ -27,7 +27,7 @@ final class AtlasService {
         var marks = db.queryForList("""
             SELECT a.trip_id, a.source_key, a.label, a.region, a.visited, a.version
             FROM atlas_marks a JOIN memberships m USING (trip_id, user_id)
-            WHERE m.user_id=? ORDER BY a.trip_id, a.source_key
+            WHERE m.user_id=? AND NOT m.departed ORDER BY a.trip_id, a.source_key
             """, actor).stream().map(Sql::publicRow).toList();
         return Map.of("trips", trips.list(actor), "marks", marks, "userId", actor);
     }

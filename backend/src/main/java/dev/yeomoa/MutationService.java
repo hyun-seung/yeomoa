@@ -57,6 +57,8 @@ public class MutationService {
         String type=(String)p.get("resource_type"), id=(String)p.get("resource_id");
         authorizeResource(actor,type,id,method);
         String text=(String)p.get("response_text");
+        // Solo deletion scrubs stored trip response bodies. The receipt still proves completion.
+        if(type.equals("trip-exit"))text=json(Map.of("left",true));
         if(type.equals("profile"))text=json(Map.of("user",authentication.user(actor)));
         if(type.equals("invitation"))text=trips.replayInvitation(actor,text);
         if(type.equals("member-role"))text=trips.replayMemberRole(id,actor,text);
@@ -66,8 +68,8 @@ public class MutationService {
     void authorizeResource(String actor,String type,String id,String method) {
         switch(type) {
             case "profile" -> { if (!actor.equals(id)) throw DomainFailure.notFound(); }
-            case "trip-deletion" -> { /* Actor-scoped receipt contains only the completed deletion flag. */ }
-            case "archive", "atlas" -> trips.member(id,actor,"read",true);
+            case "trip-deletion", "trip-exit" -> { /* Actor-scoped receipts return only a completion flag. */ }
+            case "archive", "atlas", "admin-transfer" -> trips.member(id,actor,"read",true);
             case "itinerary", "expenses" -> trips.member(id,actor,"write",true);
             case "place" -> {
                 Map<String,Object> row=Sql.one(db,"SELECT trip_id,deleted FROM places WHERE id=?",id);
@@ -75,7 +77,7 @@ public class MutationService {
                 trips.member((String)row.get("trip_id"),actor,"write",true);
                 if(Boolean.TRUE.equals(row.get("deleted")) && !method.equals("DELETE"))throw DomainFailure.notFound();
             }
-            case "invitation", "invitation-revocation", "member-role" -> trips.member(id,actor,"admin",true);
+            case "invitation", "invitation-revocation", "member-role", "member-removal" -> trips.member(id,actor,"admin",true);
             case "trip", "membership" -> trips.member(id,actor,type.equals("membership") ? "read" : "write",true);
             case "task" -> {
                 Map<String,Object> row=Sql.one(db,"SELECT trip_id,creator_id,scope FROM tasks WHERE id=?",id);

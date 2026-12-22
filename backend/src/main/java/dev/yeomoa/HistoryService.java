@@ -73,7 +73,7 @@ public class HistoryService {
             SELECT h.id,h.occurred_at,h.event_code,h.reservation_id,h.entry_id,h.day,h.field_groups,
               m.user_id AS member_id,u.display_name,r.title AS reservation_title,e.title AS entry_title
             FROM trip_history h
-            LEFT JOIN memberships m ON m.trip_id=h.trip_id AND m.user_id=h.actor_id
+            LEFT JOIN memberships m ON m.trip_id=h.trip_id AND m.user_id=h.actor_id AND NOT m.departed
             LEFT JOIN users u ON u.id=m.user_id
             LEFT JOIN reservations r ON r.trip_id=h.trip_id AND r.id=h.reservation_id
             LEFT JOIN itinerary_entries e ON e.trip_id=h.trip_id AND e.id=h.entry_id AND NOT e.deleted

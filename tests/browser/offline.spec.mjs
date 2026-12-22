@@ -3,10 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { readFile, mkdir } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
+import { pass, unlock, select, save, rawVault } from './offline-helpers.mjs';
 
 test.use({serviceWorkers:'allow'});
 test.setTimeout(90000);
-const pass = 'synthetic-offline-passphrase';
 async function seed(context, baseURL, info) {
   const api = context.request;
   const session = await (await api.get('/api/session')).json();
@@ -37,30 +37,6 @@ async function seed(context, baseURL, info) {
     files.push({...file,data});
   }
   return {trip,second,reservation,files,headers};
-}
-async function unlock(page, password=pass) {
-  await expect(page.getByRole('button',{name:'보관함 열기 · 처음 저장'})).toBeEnabled();
-  await page.getByLabel('기기 저장 비밀번호',{exact:true}).fill(password);
-  await page.locator('[name="consent"]').check();
-  await page.getByRole('button',{name:'보관함 열기 · 처음 저장'}).click();
-}
-async function select(page,id,files=[]) {
-  await page.getByRole('combobox',{name:'저장할 여행',exact:true}).selectOption(id);
-  await page.getByRole('button',{name:'저장할 자료 선택'}).click();
-  await expect(page.locator('#offline-save')).toBeVisible();
-  for (const file of files) await page.locator(`[name="file"][value="${file.id}"]`).check();
-}
-async function save(page) {
-  await page.getByRole('button',{name:'선택 내용으로 이 기기에 저장'}).click();
-  await expect(page.locator('#offline-status')).toContainText('저장 완료');
-}
-async function rawVault(page) {
-  return page.evaluate(async () => {
-    const request = indexedDB.open('yeomoa-offline-v1');
-    const db = await new Promise((resolve,reject) => {request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
-    const tx = db.transaction('vault'), read = tx.objectStore('vault').get('state');
-    return new Promise(resolve => {tx.oncomplete=()=>{db.close();resolve(read.result);};});
-  });
 }
 async function screenshot(page,info,name) {
   const folder = process.env.YEOMOA_FRONTEND_EVIDENCE;

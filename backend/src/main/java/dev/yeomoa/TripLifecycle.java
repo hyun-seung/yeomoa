@@ -31,6 +31,84 @@ final class TripLifecycle {
         return current;
     }
 
+    MutationService.Reply exit(String trip,String actor,boolean removing,Object raw) {
+        var body = Input.object(raw,removing ? List.of("memberId","version","adminVersion") : List.of("version"));
+        String target = removing ? Input.text(body.get("memberId"),"동행자",100) : actor;
+        long version = Input.version(body.get("version"));
+        if (removing && actor.equals(target))
+            throw new DomainFailure(403,"MEMBER_PROTECTED","본인을 제외할 수 없어요.");
+        trips.member(trip,actor,removing ? "admin":"read",false);
+        // Serialize with changes of role, task assignments, transfers and other exits.
+        lockMembers(trip);
+        trips.member(trip,actor,removing ? "admin":"read",true);
+        if (removing && trips.membershipVersion(trip,actor)!=Input.version(body.get("adminVersion")))
+            Input.changed(0);
+        String role = trips.member(trip,target,"read",true);
+        if (role.equals("admin"))
+            throw new DomainFailure(403,"MEMBER_PROTECTED","관리자는 다른 동행자에게 권한을 먼저 넘겨 주세요.");
+        Input.changed(db.update("""
+            UPDATE memberships SET role='viewer',departed=true,archived=false,
+                version=version+1,archive_version=archive_version+1,
+                rejoin_after=nextval('invitation_order')
+            WHERE trip_id=? AND user_id=? AND NOT departed AND role<>'admin'
+              AND version=? AND version<9007199254740991 AND archive_version<9007199254740991
+            """,trip,target,version));
+        db.update("""
+            UPDATE tasks SET assignee_id=NULL,version=version+1
+            WHERE trip_id=? AND assignee_id=? AND NOT deleted
+            """,trip,target);
+        // Only a completion flag may be replayed after the caller loses access.
+        return MutationService.Reply.of(200,Map.of(removing?"removed":"left",true),
+            removing?"member-removal":"trip-exit",trip);
+    }
+
+    MutationService.Reply transfer(String trip,String actor,Object raw) {
+        trips.member(trip,actor,"admin",false);
+        var body = Input.object(raw,List.of("successorId","adminVersion","successorVersion"));
+        String next = Input.text(body.get("successorId"),"새 관리자",100);
+        if (actor.equals(next)) throw new DomainFailure(400,"SELF_TRANSFER","다른 동행자를 선택해 주세요.");
+        long adminVersion = Input.version(body.get("adminVersion"));
+        long nextVersion = Input.version(body.get("successorVersion"));
+        try {
+            // Acceptance can already hold an invitation lock while it waits for the creator.
+            // Refuse contention rather than wait in the opposite lock order.
+            var participants = db.queryForList("""
+                SELECT user_id,role,version FROM memberships
+                WHERE trip_id=? AND NOT departed AND user_id IN (?,?)
+                ORDER BY user_id FOR UPDATE NOWAIT
+                """,trip,actor,next);
+            trips.member(trip,actor,"admin",true);
+            var successor = participants.stream().filter(row->next.equals(row.get("user_id")))
+                .findFirst().orElseThrow(DomainFailure::notFound);
+            if ("admin".equals(successor.get("role")))
+                throw new DomainFailure(409,"MEMBER_CHANGED","이미 관리자인 동행자예요. 권한을 다시 확인해 주세요.");
+            db.queryForList("""
+                SELECT id FROM invitations WHERE trip_id=? AND creator_id=? AND used_by IS NULL AND revoked_at IS NULL
+                FOR UPDATE NOWAIT
+                """,trip,actor);
+            Input.changed(db.update("""
+                UPDATE memberships SET role='editor',version=version+1
+                WHERE trip_id=? AND user_id=? AND role='admin' AND version=? AND version<9007199254740991
+                """,trip,actor,adminVersion));
+            Input.changed(db.update("""
+                UPDATE memberships SET role='admin',version=version+1
+                WHERE trip_id=? AND user_id=? AND role IN ('editor','viewer') AND version=? AND version<9007199254740991
+                """,trip,next,nextVersion));
+            long now = System.currentTimeMillis();
+            db.update("""
+                UPDATE invitations SET revoked_at=?,version=version+1
+                WHERE trip_id=? AND creator_id=? AND used_by IS NULL AND revoked_at IS NULL AND expires_at>?
+                """,now,trip,actor,now);
+        } catch (org.springframework.dao.DataAccessException busy) {
+            // PostgreSQL NOWAIT reports lock_not_available, which JDBC may leave uncategorized.
+            if (!(busy.getMostSpecificCause() instanceof java.sql.SQLException sql)
+                    || !"55P03".equals(sql.getSQLState())) throw busy;
+            throw new DomainFailure(409,"TRANSFER_BUSY","다른 변경을 처리하고 있어요. 잠시 후 동행 권한을 다시 확인해 주세요.");
+        }
+        // This acknowledges the operation, not the caller's current role. Always reload permissions.
+        return MutationService.Reply.of(200,Map.of("transferred",true),"admin-transfer",trip);
+    }
+
     MutationService.Reply archive(String trip,String actor,Object raw) {
         var b = Input.object(raw,List.of("archived","version"));
         if (!(b.get("archived") instanceof Boolean archived))

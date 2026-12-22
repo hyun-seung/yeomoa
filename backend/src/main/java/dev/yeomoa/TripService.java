@@ -18,6 +18,12 @@ public class TripService {
         if(mode.equals("admin") && !role.equals("admin")) throw new DomainFailure(403,"ADMIN_ONLY","관리자만 동행과 초대를 관리할 수 있어요.");
         return role;
     }
+    long membershipVersion(String trip,String actor) {
+        var row=Sql.one(db,"SELECT version FROM memberships WHERE trip_id=? AND user_id=? AND NOT departed",trip,actor);
+        if (row==null) throw DomainFailure.notFound();
+        return (long)row.get("version");
+    }
+
     void lockMembers(String trip,String actor,String other,String mode) {
         TreeSet<String> ids=new TreeSet<>();ids.add(actor);if(other!=null) ids.add(other);
         for(String id:ids) {
@@ -131,7 +137,7 @@ public class TripService {
             if(lock) {
                 for(String id:new TreeSet<>(List.of(actor,creator))) {
                     if(id.equals(creator)) member(trip,creator,"admin",true);
-                    else Sql.one(db,"SELECT role FROM memberships WHERE trip_id=? AND user_id=? FOR SHARE",trip,id);
+                    else Sql.one(db,"SELECT role FROM memberships WHERE trip_id=? AND user_id=? FOR UPDATE",trip,id);
                 }
             } else member(trip,creator,"admin",false);
         }
@@ -140,8 +146,20 @@ public class TripService {
     MutationService.Reply accept(String token,String actor) {
         Map<String,Object> i=invitation(token,actor,true);String trip=(String)i.get("trip_id");
         if(i.get("used_by")!=null) throw new DomainFailure(409,"INVITE_USED","이미 사용한 초대예요. 내 여행에서 확인해 주세요.");
-        if(Sql.one(db,"SELECT role FROM memberships WHERE trip_id=? AND user_id=?",trip,actor)!=null) throw new DomainFailure(409,"ALREADY_MEMBER","이미 참여한 여행이에요.");
-        db.update("INSERT INTO memberships(trip_id,user_id,role) VALUES(?,?,?)",trip,actor,i.get("role"));
+        var prior=Sql.one(db,"SELECT departed,rejoin_after FROM memberships WHERE trip_id=? AND user_id=? FOR UPDATE",trip,actor);
+        if (prior==null) {
+            if (db.update("INSERT INTO memberships(trip_id,user_id,role) VALUES(?,?,?) ON CONFLICT DO NOTHING",
+                    trip,actor,i.get("role"))!=1) throw new DomainFailure(409,"ALREADY_MEMBER","이미 참여한 여행이에요.");
+        } else {
+            if (!Boolean.TRUE.equals(prior.get("departed")))
+                throw new DomainFailure(409,"ALREADY_MEMBER","이미 참여한 여행이에요.");
+            if ((long)i.get("issue_order")<=(long)prior.get("rejoin_after"))
+                throw new DomainFailure(410,"INVITE_BEFORE_EXIT","여행을 나간 뒤에 만든 새 초대 링크가 필요해요.");
+            Input.changed(db.update("""
+                UPDATE memberships SET departed=false,role=?,version=version+1
+                WHERE trip_id=? AND user_id=? AND departed AND version<9007199254740991
+                """,i.get("role"),trip,actor));
+        }
         Input.changed(db.update("UPDATE invitations SET used_by=?,version=version+1 WHERE token_hash=? AND version<9007199254740991",actor,AuthenticationService.digest(token)));
         return MutationService.Reply.of(200,Input.map("tripId",trip,"role",i.get("role")),"membership",trip);
     }
