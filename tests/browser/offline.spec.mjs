@@ -82,6 +82,7 @@ test('기기 저장, 실패 시 사본 보존, 실제 오프라인 닫기·재�
   await screenshot(page,info,'trip-320');await page.setViewportSize(initialViewport);
   await page.locator('#save-offline-trip').click();
   await expect(page.locator('script[src*="maps"]')).toHaveCount(0);
+  await expect(page.locator('#offline-status')).toContainText('오프라인 화면 준비 완료');
   await unlock(page);
   await expect(page.getByRole('combobox',{name:'저장할 여행',exact:true})).toBeVisible();
   await select(page,data.trip.id,data.files.slice(0,2));await save(page);
@@ -138,7 +139,9 @@ test('기기 저장, 실패 시 사본 보존, 실제 오프라인 닫기·재�
 
 test('새 계정·알려진 접근 상실·다른 탭의 삭제가 저장본과 늦은 저장을 차단',async ({context,page,baseURL},info) => {
   const data=await seed(context,baseURL,info);
-  await page.goto('/offline.html');await unlock(page);await select(page,data.trip.id,[data.files[0]]);await save(page);
+  await page.goto('/offline.html');
+  await expect(page.locator('#offline-status')).toContainText('오프라인 화면 준비 완료');
+  await unlock(page);await select(page,data.trip.id,[data.files[0]]);await save(page);
   await select(page,data.trip.id,[data.files[0]]);
   let release,started;
   const waiting = new Promise(resolve=>{started=resolve;});

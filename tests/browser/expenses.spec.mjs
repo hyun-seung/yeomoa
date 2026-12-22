@@ -96,12 +96,16 @@ test('여행 경비 공유, 응답 유실과 충돌, 통화별 부분 정산과 
     await expect(page.locator('.transfer strong')).toHaveText('19,000원');
     await act('pay');
     await field('amount').fill('9000');
+    writes.length = 0;
+    page.on('request',trackWrites);
     await page.route(base+'/expenses',route=>route.abort(),{times:1});
     await submit();
     await expect(notice).toContainText('송금 내역을 기록했어요.');
     await expect(notice).toContainText('경비를 불러오지 못했어요.');
     await refresh.click();
     await expect(page.locator('.ticket')).toContainText('10,000원');
+    page.off('request',trackWrites);
+    expect(writes).toEqual(['POST']);
     expect((await ledger()).settlements).toHaveLength(1);
     await snap('balance');
     await page.reload();
@@ -110,9 +114,11 @@ test('여행 경비 공유, 응답 유실과 충돌, 통화별 부분 정산과 
     await act('pay');
     await submit();
     await expect(page.locator('.done')).toBeVisible();
-    await act('undo');
+    await page.locator('.transfer').filter({hasText:'10,000원'}).getByRole('button',{name:'기록 취소'}).click();
     await submit();
-    await expect(page.locator('.transfer strong').first()).toBeVisible();
+    // A history row remains visible during reload. Only the new suggestion has a pay button.
+    const restored = page.locator('.transfer').filter({has:page.locator('[data-act="pay"]')});
+    await expect(restored.locator('strong')).toHaveText('10,000원');
     if (mobile) {
       await page.setViewportSize({width:320,height:650});
       await snap('small');
