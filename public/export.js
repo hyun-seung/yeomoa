@@ -131,8 +131,12 @@
       data = next;
       options.disabled = false;
       document.title = 'Yeomoa · ' + next.trip.name;
-      render(html, print && previous !== html ? '내용이 바뀌었어요. 미리보기를 확인한 뒤 다시 저장해 주세요.' : '');
-      if (print && html && previous === html) {
+      const changed = print && previous !== html;
+      render(html, changed && html ? '내용이 바뀌었어요. 미리보기를 확인한 뒤 다시 저장해 주세요.' : '');
+      if (changed && document.activeElement === document.body) {
+        (html ? printButton : plans).focus();
+      }
+      if (print && html && !changed) {
         if (typeof window.print === 'function') window.print();
         else notice.textContent = '이 브라우저에서 인쇄를 지원하지 않아요. 브라우저 메뉴에서 인쇄를 선택해 주세요.';
       }

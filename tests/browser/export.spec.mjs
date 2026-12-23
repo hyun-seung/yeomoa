@@ -90,12 +90,13 @@ test('일정·예약 PDF 미리보기와 출력 직전 변경·권한 확인', a
   await page.emulateMedia({media:'screen'});
 
   await post(base+'/itinerary',{day:'2030-04-01',title:'<여행 전> & 준비',version:4});
-  await print.click();
+  await print.press('Enter');
   await expect(notice).toContainText('내용이 바뀌었어요');
+  await expect(print).toBeFocused();
   await expect(sheet).toContainText('여행 기간 밖');
   await expect(sheet).toContainText('<여행 전> & 준비');
   expect(await page.evaluate(()=>window.printCount)).toBe(1);
-  await print.click();
+  await page.keyboard.press('Enter');
   await expect.poll(() => page.evaluate(()=>window.printCount)).toBe(2);
   const long = '동행과함께걷는봄날의교토'.repeat(8);
   await post(base+'/itinerary',{day:'2030-04-05',title:long,version:5});
@@ -118,6 +119,41 @@ test('일정·예약 PDF 미리보기와 출력 직전 변경·권한 확인', a
     expect(pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)?.length).toBeGreaterThan(1);
     await page.emulateMedia({media:'screen'});
   }
+
+  // Simulate a full day and a keyboard user navigating away during the refresh.
+  const back = page.locator('#back');
+  await page.route(path, async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    data.entries = Array.from({length:300}, (_,i) => ({
+      day:'2030-04-04', title:'교토 산책 '+(i+1), localTime:'10:00', zone:'Asia/Tokyo'
+    }));
+    await back.focus();
+    await route.fulfill({response,json:data});
+  }, {times:1});
+  await print.press('Enter');
+  await expect(sheet.locator('.order').last()).toHaveText('300');
+  await expect(back).toBeFocused();
+  if (info.project.name === 'mobile') await page.setViewportSize({width:320,height:740});
+  for (const media of ['screen','print']) {
+    await page.emulateMedia({media});
+    const overflow = await sheet.locator('.order').evaluateAll(badges => badges
+      .filter(b => b.scrollHeight > b.clientHeight || b.scrollWidth > b.clientWidth ||
+        b.getBoundingClientRect().right > b.nextElementSibling.getBoundingClientRect().left)
+      .map(b => b.textContent));
+    expect(overflow, media).toEqual([]);
+  }
+  if (output && info.project.name === 'desktop') {
+    await page.pdf({preferCSSPageSize:true,path:join(output,'orders.pdf')});
+  }
+  await page.emulateMedia({media:'screen'});
+  await page.route(path, route=>route.fulfill({json:{trip,entries:[],reservations:[]}}),{times:1});
+  await print.press('Enter');
+  await expect(print).toBeDisabled();
+  await expect(page.locator('#plans')).toBeFocused();
+  await expect(notice).toContainText('표시할 일정이나 예약이 없어요');
+  await page.reload();
+  await expect(sheet).toBeVisible();
   await page.route(path, route=>route.fulfill({status:503,json:{}}),{times:1});
   await print.click();
   await expect(sheet).toBeEmpty();
