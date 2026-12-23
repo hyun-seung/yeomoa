@@ -148,6 +148,7 @@ public class LegacyImport {
             if(table.equals("users") && actual!=null && !Long.valueOf(1).equals(actual.remove("account_version")))
                 throw new IOException("Imported account default diverged");
             if(table.equals("memberships") && actual!=null) {
+                if(!Long.valueOf(0).equals(actual.remove("read_through")))throw new IOException("Imported read position diverged");
                 if(!Long.valueOf(0).equals(actual.remove("rejoin_after")))throw new IOException("Imported exit default diverged");
                 if(!Long.valueOf(1).equals(actual.remove("archive_version")) || !Boolean.FALSE.equals(actual.remove("archived"))
                     || !Boolean.FALSE.equals(actual.remove("departed")))throw new IOException("Imported archive defaults diverged");

@@ -15,6 +15,7 @@ COPY backend/src/main/resources/atlas-regions.txt backend/src/main/resources/atl
 COPY backend/src/main/resources/db/migration/V9__expenses.sql backend/src/main/resources/db/migration/V9__expenses.sql
 COPY backend/src/main/resources/db/migration/V10__account_trips.sql backend/src/main/resources/db/migration/V10__account_trips.sql
 COPY backend/src/main/resources/db/migration/V11__member_exit.sql backend/src/main/resources/db/migration/V11__member_exit.sql
+COPY backend/src/main/resources/db/migration/V12__change_alerts.sql backend/src/main/resources/db/migration/V12__change_alerts.sql
 COPY public/expenses.html public/expenses.css public/expenses.js public/
 COPY public/atlas.html public/atlas.css public/atlas.js public/atlas-geo.js public/
 COPY public/index.html public/app.css public/app.js public/presentation.js public/maps.js public/offline.html public/offline.js public/sw.js public/tokyo.webp public/sky.webp public/places.webp public/

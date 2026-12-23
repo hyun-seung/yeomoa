@@ -894,3 +894,32 @@ dialog:has(.history-view){overscroll-behavior:contain}
   #member-exit-form .dialog-actions{margin-top:14px}
   #member-exit-form .dialog-actions button{padding-inline:10px;flex:1 0 auto}
 }
+
+/* Shared trip activity */
+#trip-alerts{display:grid;place-items:center;flex:0 0 44px;height:44px;margin-left:10px;border:1px solid var(--line);border-radius:50%;background:white;color:var(--deep);position:relative}
+#trip-alerts:hover{background:var(--mint)}
+#trip-alerts .icon{width:22px;height:22px}
+#trip-alerts span{position:absolute;right:-3px;top:-3px;min-width:20px;padding:0 4px;border-radius:18px;color:white;background:#ad412c;border:2px solid white;font-size:11px;line-height:17px;font-weight:750}
+.trip-info .trip-badge,.new-label{display:inline-flex;align-items:center;gap:5px;vertical-align:middle;background:#ffeadf;color:#8d321e;border-radius:8px;font-weight:700;font-size:12px;padding:3px 7px}
+.trip-info .trip-badge{margin-right:10px;font-size:13px}
+.trip-badge .icon{width:15px;height:15px}
+.read-summary{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin:4px 0 12px;padding:10px 14px;background:var(--mint);border-radius:14px;color:var(--g);font-size:14px}
+.read-summary button{min-height:40px;padding:6px 12px;font-size:14px;background:#fff}
+.history-list .new-label{margin:0 7px 2px 0;line-height:1.45}
+.history-list .history-member{background:#fff1dd;color:#804619}
+.history-list .unread{background:linear-gradient(90deg,transparent,#f7fbf9 20%,#f7fbf9)}
+@media(min-width:761px) and (max-width:1100px){
+  .top:has(#trip-alerts:not([hidden])) .switch{display:none}
+  #desktop-nav{gap:12px;transform:none}
+}
+@media(max-width:760px){
+  .app-header:has(#trip-alerts:not([hidden])) .profile{margin-left:8px}
+  #trip-alerts{margin-left:6px}
+  #save-offline-trip{margin-left:auto}
+}
+@media(max-width:440px){
+  .top:has(#trip-alerts:not([hidden])) .switch{display:none}
+  #save-offline-trip{padding-inline:7px}
+  .read-summary{padding:8px 10px;font-size:13px}
+  .read-summary button{padding:6px 9px;font-size:13px}
+}

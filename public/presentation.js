@@ -2,6 +2,7 @@
 (() => {
   'use strict';
   const paths = {
+    bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21a3 3 0 0 0 4 0"/>',
     home: '<path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/>',
     prep: '<path d="M9 4H6a2 2 0 0 0-2 2v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V6a2 2 0 0 0-2-2h-3M9 3h6v4H9zM8.5 14l2.5 2.5 5-5"/>',
     bookings: '<path d="M3 5h18v5a2 2 0 0 0 0 4v5H3v-5a2 2 0 0 0 0-4ZM15 5v2m0 4v2m0 4v2"/>',
@@ -116,6 +117,12 @@
       .map(({ item }) => item);
   }
   const historyActions = {
+    'member.joined': '여행에 참여했어요',
+    'member.left': '여행에서 나갔어요',
+    'member.removed': '동행에서 제외됐어요',
+    'member.admin': '새 관리자가 됐어요',
+    'member.editor': '편집자로 변경됐어요',
+    'member.viewer': '열람자로 변경됐어요',
     'reservation.created': '예약 추가',
     'reservation.updated': '예약 수정',
     'reservation.cancelled': '예약 취소',
@@ -162,7 +169,12 @@
     const time = valid
       ? `<time datetime="${esc(instant.toISOString())}" title="${esc(instant.toISOString())}">${esc(instant.toLocaleString('ko-KR', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }))}</time>`
       : '시각 확인 불가';
-    return `<li data-history-id="${esc(event.id)}"><span class="history-symbol ${booking ? 'history-booking' : ''}">${icon(booking ? 'bookings' : 'schedule')}</span><div class="history-details"><strong>${esc(label)}</strong><p class="history-what">${esc(historyActions[event.eventCode] || '공동 정보 변경')}${fields.length ? ' · ' + esc(fields.join(', ')) : ''}</p><p class="history-by">${esc(event.actor?.displayName || '이전 동행자')} · ${time}</p></div></li>`;
+    const member = subject.kind === 'member';
+    const symbol = member ? 'people' : booking ? 'bookings' : 'schedule';
+    const unread = event.unread === true;
+    const by = ['member.left', 'member.joined'].includes(event.eventCode)
+      ? '' : esc(event.actor?.displayName || '이전 동행자') + ' · ';
+    return `<li data-history-id="${esc(event.id)}"${unread ? ' class="unread"' : ''}><span class="history-symbol ${booking ? 'history-booking' : member ? 'history-member' : ''}">${icon(symbol)}</span><div class="history-details"><strong>${unread ? '<span class="new-label">새 변경</span>' : ''}${esc(label)}</strong><p class="history-what">${esc(historyActions[event.eventCode] || '공동 정보 변경')}${fields.length ? ' · ' + esc(fields.join(', ')) : ''}</p><p class="history-by">${by}${time}</p></div></li>`;
   }
   globalThis.YeomoaPresentation = Object.freeze({
     icon,

@@ -157,6 +157,7 @@ test('여행 경비 공유, 응답 유실과 충돌, 통화별 부분 정산, �
       await expect(page.locator('dialog')).not.toBeVisible();
       const paid = await ledger();
       expect(paid.settlements.some(t=>t.recipientId===target && t.senderId===owner.id && t.amount==='1000')).toBe(true);
+      await test.step('동행 변경 알림과 읽음 경계',()=>exerciseAlerts(page,trip,payer,info));
       await test.step('관리자의 동행 제외, 새 초대와 열람자의 여행 나가기',()=>
         exerciseMemberExit({page,browser,baseURL,info,owner,payer,third,trip,ledger,paid}));
     } finally { await third.dispose(); }
@@ -324,8 +325,42 @@ async function exerciseMemberExit({page,browser,baseURL,info,owner,payer,third,t
   await consent.check();
   await capture(page,'remove');
   const pending=await owner.post(base+'/invitations',{role:'editor'});
-  await commit.click();
-  await expect(page.locator('dialog')).not.toBeVisible();
+  await test.step('이전 이력이 먼저 도착해도 동행 제외 응답이 알림 창을 닫는다',async()=>{
+    const removed=await browser.newContext({baseURL,storageState:await third.storageState(),
+      viewport:page.viewportSize(),serviceWorkers:'block'});
+    try {
+      const viewer=await removed.newPage();
+      await viewer.goto(home);
+      await viewer.locator('.ticket').waitFor();
+      // Both responses come from Spring. Control only when the page may consume them.
+      await viewer.evaluate(base=>{
+        const original=window.fetch.bind(window);
+        const historyGate=Promise.withResolvers(), accessGate=Promise.withResolvers();
+        window.deliverHistory=historyGate.resolve;
+        window.deliverAccess=accessGate.resolve;
+        window.fetch=async (url,options)=>{
+          const response=await original(url,options);
+          if (url.startsWith(base+'/history?')) await historyGate.promise;
+          if (url===base) await accessGate.promise;
+          return response;
+        };
+      },base);
+      const historyResponse=viewer.waitForResponse('**/history?*');
+      await viewer.locator('#trip-alerts').click();
+      expect((await historyResponse).status()).toBe(200);
+      await commit.click();
+      await expect(page.locator('dialog')).not.toBeVisible();
+      const accessResponse=viewer.waitForResponse(base);
+      await viewer.evaluate(()=>window.dispatchEvent(new Event('focus')));
+      expect((await accessResponse).status()).toBe(404);
+      await viewer.evaluate(()=>window.deliverHistory());
+      await expect(viewer.locator('.history-list')).toBeVisible();
+      await viewer.evaluate(()=>window.deliverAccess());
+      await expect(viewer.locator('dialog')).not.toBeVisible();
+      await expect(viewer.locator('#content')).toContainText('이 여행을 열 수 없어요');
+      await expect(viewer.locator('#trip-alerts')).toBeHidden();
+    } finally {await removed.close();}
+  });
   expect((await third.get(base+'/expenses')).status()).toBe(404);
   expect((await ledger()).summary).toEqual(paid.summary);
   await open();
@@ -410,4 +445,63 @@ async function leaveAfterSaving(page,tripId) {
   await expect.poll(async()=>(await rawVault(page)).envelope).toBeUndefined();
   await expect(page).toHaveURL(/#trips$/);
   await expect(page.locator('.empty')).toContainText('아직 여행이 없어요');
+}
+
+async function exerciseAlerts(page,trip,editor,info) {
+  const base='/api/trips/'+trip.id;
+  const snap=async name=>{
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    if (process.env.ALERT_ARTIFACTS) await page.screenshot({
+      path:process.env.ALERT_ARTIFACTS+'/'+info.project.name+'-'+name+'.png',animations:'disabled'
+    });
+  };
+  await page.goto('/#trips');
+  await expect(page.locator('.trip-badge')).toContainText('새 변경 2건');
+  await snap('trips');
+  await page.locator('.trip-card').click();
+  const bell=page.locator('#trip-alerts');
+  await expect(bell).toHaveAccessibleName('읽지 않은 변경 2건');
+  await editor.post(base+'/reservations',{title:'부산역 출발 KTX',type:'stay'});
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(bell).toHaveAccessibleName('읽지 않은 변경 3건');
+  await expect(page.locator('#toast.visible')).toHaveCount(0,{timeout:6500});
+  await snap('header');
+  await bell.click();
+  const unread=page.locator('.history-list .unread');
+  await expect(unread).toHaveCount(3);
+  await expect(unread.first()).toContainText('부산역 출발 KTX');
+  await expect(unread.last()).toContainText('여행에 참여했어요');
+  expect(await page.locator('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  await snap('alerts');
+  await page.keyboard.press('Escape');
+  await expect(bell).toBeFocused();
+  await expect(bell).toHaveAccessibleName('읽지 않은 변경 3건');
+  await bell.click();
+  await expect(unread).toHaveCount(3);
+  await editor.post(base+'/reservations',{title:'해운대 숙소',type:'stay'});
+  const keys=[];
+  await page.route(base+'/history/read',async route=>{
+    keys.push(route.request().headers()['idempotency-key']);
+    const response=await route.fetch();
+    expect(response.status()).toBe(200);
+    if (keys.length===1) return route.abort();
+    return route.fulfill({response});
+  },{times:2});
+  const mark=page.locator('[data-action=mark-read]');
+  await mark.click();
+  await expect(mark).toHaveText('다시 읽음 처리');
+  await mark.click();
+  await expect(unread).toHaveCount(1);
+  await expect(unread).toContainText('해운대 숙소');
+  expect(keys[0]).toBeTruthy();
+  expect(keys[1]).toBe(keys[0]);
+  await expect(bell).toHaveText('1');
+  await mark.click();
+  await expect(page.locator('.read-summary')).toContainText('모두 확인');
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await expect(bell).toHaveAccessibleName('변경 알림');
+  await page.goto('/#trips');
+  await expect(page.locator('.trip-card')).toBeVisible();
+  await expect(page.locator('.trip-badge')).toBeHidden();
 }

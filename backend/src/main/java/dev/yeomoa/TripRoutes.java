@@ -16,6 +16,7 @@ final class TripRoutes {
         "/api/trips/([a-zA-Z0-9-]+)(?:/(tasks|members|invitations|expenses|settlements|archive|copy|admin-transfer|leave|remove-member)(?:/([a-zA-Z0-9-]+))?)?");
     private static final Pattern HISTORY = Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/history");
 
+    private static final Pattern HISTORY_READ = Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/history/read");
     private static final Pattern ATLAS = Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/atlas");
     private final AtlasService atlas;
     private final ExpenseService expenses;
@@ -83,6 +84,15 @@ final class TripRoutes {
             } else throw DomainFailure.notFound();
             return;
         }
+        var endpoint = HISTORY_READ.matcher(path);
+        if (method.equals("PUT") && endpoint.matches()) {
+            String trip=endpoint.group(1);
+            trips.member(trip,actor,"read",false);
+            Object raw=requests.body(request);
+            send(response, mutations.mutate(session,request.getHeader("Idempotency-Key"),method,path,raw,
+                () -> trips.member(trip,actor,"read",false), () -> history.acknowledge(trip,actor,raw)),false);
+            return;
+        }
         var changes = HISTORY.matcher(path);
         if (changes.matches() && method.equals("GET")) {
             send(response, 200, requests.read(session, () -> historyPage(request, changes.group(1), actor)));
@@ -110,7 +120,11 @@ final class TripRoutes {
 
     private Object read(String trip, String actor, String collection, String id) {
         trips.member(trip, actor, "read", true);
-        if (collection == null) return Map.of("trip", trips.get(trip, actor));
+        if (collection == null) {
+            var details=trips.get(trip,actor);
+            details.put("unreadCount",history.unread(trip,actor));
+            return Map.of("trip",details);
+        }
         if (collection.equals("expenses") && id == null) return expenses.read(trip, actor);
         if (collection.equals("members") && id == null) return Map.of(
             "members", trips.members(trip, actor), "selfVersion", trips.membershipVersion(trip,actor));

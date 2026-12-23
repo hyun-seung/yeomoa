@@ -36,6 +36,7 @@ let memberDialog;
 let exitDialog;
 let historyDialog;
 let permissionSequence=0;
+let unreadRevision=0;
 const pendingMemberRoles=new Map();
 function closeMap() {disposeMap?.();disposeMap=null;}
 
@@ -110,6 +111,7 @@ function clearIdentity(purge=true) {
   state.memberExitEnabled=false;
   exitDialog=null;
   state.historyEnabled=false;
+  state.changeAlerts=false;
   state.invitationManagementEnabled=false;
   pendingPlaceWrites.clear(); placeFilter='all'; placeSearch=''; placesTrip=null;
   pendingItineraryWrites.clear();selectedDay='';routeMode='auto';itineraryTrip=null;
@@ -129,6 +131,8 @@ function expired(error) {
 
 function renderShell() {
   const trip=state.trip, screen=currentRoute().screen;
+  if (state.changeAlerts && state.user) alertTimer??=setInterval(refreshAlerts,60000);
+  else if (alertTimer) {clearInterval(alertTimer);alertTimer=null;}
   document.title=`Yeomoa · ${trip ? ({home:'여행 요약',prep:'준비',bookings:'예약',map:'장소',schedule:'일정'}[screen] || trip.name) : '내 여행'}`;
   document.body.classList.toggle('trip-list-view', !trip);
   const nav=trip ? navItems.map(([id,label]) => {
@@ -147,7 +151,59 @@ function renderShell() {
   offlineLink.hidden=!trip;
   offlineLink.href=trip?'/offline.html#save/'+trip.id:'/offline.html';
   offlineLink.textContent='기기에 저장';
+  renderAlerts();
 }
+
+function renderAlerts() {
+  let bell=document.querySelector('#trip-alerts');
+  if (!bell) {
+    bell=document.createElement('button');
+    bell.id='trip-alerts';
+    bell.type='button';
+    bell.dataset.action='alerts';
+    document.querySelector('#save-offline-trip').after(bell);
+  }
+  bell.hidden=!state.trip || !state.changeAlerts;
+  if (bell.hidden) {bell.replaceChildren();return;}
+  const count=state.trip.unreadCount || 0;
+  bell.title=count?'읽지 않은 변경 '+count+'건':'변경 알림';
+  bell.setAttribute('aria-label',bell.title);
+  bell.innerHTML=icon('bell')+(count?'<span>'+ (count>99?'99+':Number(count))+'</span>':'');
+}
+
+function applyUnread(count,announce=false) {
+  if (!state.changeAlerts || !state.trip || !Number.isSafeInteger(count) || count<0) return;
+  const previous=state.trip.unreadCount;
+  state.trip.unreadCount=count;
+  renderAlerts();
+  if (announce && count>previous && !dialog.open) toast('동행자의 새 변경이 있어요. 상단 알림에서 확인해 주세요.');
+}
+
+function tripBadge(count) {
+  return count>0?icon('bell')+' 새 변경 '+Number(count)+'건':'';
+}
+
+async function refreshAlerts() {
+  if (!state.user || !state.changeAlerts || document.hidden || !navigator.onLine || dialog.open) return;
+  if (state.trip) return refreshTripPermissions();
+  if (currentRoute().screen!=='trips') return;
+  const identity=identityId, view=loadId, sequence=++permissionSequence;
+  try {
+    const {trips}=await api('/api/trips');
+    if (identity!==identityId || view!==loadId || sequence!==permissionSequence || dialog.open) return;
+    const counts=new Map(trips.map(row=>[row.id,row.unreadCount]));
+    for (const trip of state.trips) trip.unreadCount=counts.get(trip.id) || 0;
+    for (const badge of content.querySelectorAll('[data-trip-unread]')) {
+      const count=counts.get(badge.dataset.tripUnread) || 0;
+      badge.innerHTML=tripBadge(count);
+      badge.hidden=!count;
+    }
+  } catch (error) {
+    if (identity===identityId && view===loadId && sequence===permissionSequence) expired(error);
+  }
+}
+let alertTimer;
+
 
 function renderAuth() {
   const register = authMode === 'register';
@@ -315,7 +371,7 @@ function tripList() {
     empty('여기에 표시할 여행이 없어요.', '다른 분류를 선택하거나 새 여행을 만들어 보세요.');
   return tabs+(trips.length ? `<div class="trip-grid">${trips.map(trip => `<article class="trip-item">
     <a class="trip-card" href="#trip/${esc(trip.id)}/home"><div class="trip-cover"><span>${esc(trip.destination)}</span><strong>GO.</strong><span class="cover-orbit" aria-hidden="true">${icon('plane')}</span></div>
-    <div class="trip-info"><h3>${esc(trip.name)}</h3><p>${esc(dateRange(trip))}</p><span class="trip-card-link">여행 열기 ${icon('arrow')}</span></div></a>
+    <div class="trip-info"><h3>${esc(trip.name)}</h3><p>${esc(dateRange(trip))}</p>${state.changeAlerts?`<span class="trip-badge" data-trip-unread="${esc(trip.id)}" ${trip.unreadCount?'':'hidden'}>${tripBadge(trip.unreadCount)}</span>`:''}<span class="trip-card-link">여행 열기 ${icon('arrow')}</span></div></a>
     ${state.tripManagement?`<button type="button" class="trip-manage" data-action="trip-manage" data-id="${esc(trip.id)}" aria-label="${esc(trip.name)} 관리">관리</button>`:''}</article>`).join('')}</div>` : blank);
 }
 
@@ -1025,23 +1081,62 @@ function currentHistory(context) {
     context.identity===identityId && context.view===loadId && state.historyEnabled &&
     context.tripId===state.trip?.id && context.role===state.trip.role && currentRoute().tripId===context.tripId;
 }
-function openHistory() {
-  const people=document.querySelector('#people-panel');
-  if(!state.historyEnabled || !people || historyDialog || !dialog.open)return;
-  if(people.querySelector('[aria-busy="true"], [data-busy="true"]')) {
-    toast('동행 요청이 끝나면 변경 이력을 열어 주세요.');return;
+function openHistory(direct=false) {
+  const people=direct?null:document.querySelector('#people-panel');
+  if(!state.historyEnabled || !state.trip || historyDialog)return;
+  if (direct) {
+    if (!state.changeAlerts || dialog.open) return;
+    opener=document.activeElement;
+  } else {
+    if (!people || !dialog.open || people.hidden) return;
+    if(people.querySelector('[aria-busy="true"], [data-busy="true"]')) {
+      toast('동행 요청이 끝나면 변경 이력을 열어 주세요.');return;
+    }
+    people.querySelector('h2').id='people-dialog-title';
+    people.hidden=true;people.inert=true;
   }
   const scroll=dialog.scrollTop;
-  people.querySelector('h2').id='people-dialog-title';
-  people.hidden=true;people.inert=true;
   const root=document.createElement('section');
   root.className='history-view';
-  root.innerHTML=`<h2 id="dialog-title" tabindex="-1">변경 이력</h2><div class="history-heading"><span>예약과 일정 · 내 기기 시간</span>${button('refresh-history','새로고침','text-link')}</div><p class="history-note">항목 이름과 동행 이름은 현재 정보예요.<br>삭제되거나 확인할 수 없는 항목은 안내 문구로 표시해요.</p><div class="history-results"></div><div class="dialog-actions">${button('back-people','동행으로 돌아가기','secondary')}</div>`;
-  document.querySelector('#dialog-content').append(root);
+  root.innerHTML=`<h2 id="dialog-title" tabindex="-1">${direct?'변경 알림':'변경 이력'}</h2>
+    <div class="history-heading"><span>${state.changeAlerts?'예약·일정·동행':'예약과 일정'} · 내 기기 시간</span>${button('refresh-history','새로고침','text-link')}</div>
+    <div class="read-summary" hidden></div>
+    <p class="history-note">항목 이름과 동행 이름은 현재 정보예요.</p><div class="history-results"></div>
+    <div class="dialog-actions">${direct?button('close','닫기','secondary'):button('back-people','동행으로 돌아가기','secondary')}</div>`;
+  const host=document.querySelector('#dialog-content');
+  if(direct) {host.replaceChildren(root);dialog.showModal();}
+  else host.append(root);
   const context={root,people,scroll,tripId:state.trip.id,role:state.trip.role,identity:identityId,view:loadId,events:[],cursor:null,busy:false,error:null};
   historyDialog=context;
   dialog.scrollTop=0;root.querySelector('h2').focus({preventScroll:true});
   void loadHistory(context);
+}
+
+async function markChangesRead(context) {
+  if (!currentHistory(context) || context.busy || !context.unread || !context.events.length) return;
+  const throughId=context.events[0].id;
+  context.readKey??=crypto.randomUUID();
+  context.busy=true;
+  const control=context.root.querySelector('[data-action="mark-read"]');
+  control.disabled=true;
+  control.textContent='저장 중…';
+  context.root.querySelector('[data-action="refresh-history"]').disabled=true;
+  try {
+    await api(`/api/trips/${context.tripId}/history/read`,{method:'PUT',key:context.readKey,body:{throughId}});
+    if (!currentHistory(context))return;
+    context.busy=false;
+    await loadHistory(context,false,true);
+    if (currentHistory(context)) toast('확인한 시점까지 읽음으로 표시했어요.');
+  } catch(error) {
+    if (!currentHistory(context) || expired(error)) return;
+    if (error.status===403 || error.status===404) {historyAccessLost();return;}
+    context.busy=false;
+    control.disabled=false;
+    control.textContent='다시 읽음 처리';
+    context.root.querySelector('[data-action="refresh-history"]').disabled=false;
+    context.root.querySelector('.read-summary strong').textContent='저장 결과를 확인하지 못했어요.';
+    control.focus();
+  }
 }
 function backToPeople() {
   const context=historyDialog;
@@ -1056,9 +1151,18 @@ function renderHistory(context,focusAction) {
   if(!currentHistory(context))return;
   const {events,busy,error}=context;
   context.root.querySelector('[data-action="refresh-history"]').disabled=busy;
+  const summary=context.root.querySelector('.read-summary');
+  summary.hidden=!state.changeAlerts || !events.length;
+  if (!summary.hidden) {
+    summary.innerHTML=context.unread
+      ?`<strong>읽지 않은 변경 ${Number(context.unread)}건</strong>${button('mark-read','모두 읽음','secondary')}`
+      :'<strong>새 변경을 모두 확인했어요</strong>';
+    const mark=summary.querySelector('button');
+    if (mark) mark.disabled=busy;
+  }
   const results=context.root.querySelector('.history-results');
   results.setAttribute('aria-busy',String(busy));
-  results.innerHTML=`${events.length?`<ol class="history-list" aria-label="최근 변경부터">${events.map(historyRow).join('')}</ol>`:''}<div class="history-status" role="status" aria-live="polite">${busy?(events.length?'이전 변경을 불러오는 중이에요.':'변경 이력을 불러오는 중이에요.'):error?esc(error):!events.length?'아직 기록된 변경이 없어요. 기능 적용 후 예약과 일정의 변경부터 표시해요.':''}</div>${!busy&&error?button(context.invalidCursor?'refresh-history':'retry-history',context.invalidCursor?'처음부터 다시 불러오기':'다시 시도','secondary'):!busy&&context.cursor?button('older-history','이전 변경 더 보기','secondary'):''}`;
+  results.innerHTML=`${events.length?`<ol class="history-list" aria-label="최근 변경부터">${events.map(historyRow).join('')}</ol>`:''}<div class="history-status" role="status" aria-live="polite">${busy?(events.length?'이전 변경을 불러오는 중이에요.':'변경 이력을 불러오는 중이에요.'):error?esc(error):!events.length?'아직 기록된 변경이 없어요.':''}</div>${!busy&&error?button(context.invalidCursor?'refresh-history':'retry-history',context.invalidCursor?'처음부터 다시 불러오기':'다시 시도','secondary'):!busy&&context.cursor?button('older-history','이전 변경 더 보기','secondary'):''}`;
   if(focusAction) {
     const target=context.root.querySelector(`[data-action="${focusAction}"]`) || context.root.querySelector('#dialog-title');
     (target.disabled?context.root.querySelector('#dialog-title'):target).focus({preventScroll:true});
@@ -1090,13 +1194,18 @@ function discardTripView() {
 async function loadHistory(context,older=false,focus=false) {
   if(!currentHistory(context) || context.busy || older&&!context.cursor)return;
   context.busy=true;context.error=null;context.invalidCursor=false;context.failedOlder=older;
-  if(!older){context.events=[];context.cursor=null;}
+  if(!older){context.events=[];context.cursor=null;context.readKey=null;context.unread=0;}
   context.controller=new AbortController();
   renderHistory(context,focus?'refresh-history':null);
   try {
     const data=await api(`/api/trips/${context.tripId}/history?limit=30${older?'&cursor='+encodeURIComponent(context.cursor):''}`,{signal:context.controller.signal});
     if(!currentHistory(context))return;
     if(!Array.isArray(data.events) || !(data.nextCursor===null || typeof data.nextCursor==='string'))throw new Error('변경 이력 응답을 확인하지 못했어요.');
+    if (!older && state.changeAlerts) {
+      context.unread=data.unreadCount;
+      unreadRevision++;
+      applyUnread(data.unreadCount);
+    }
     const known=new Set(context.events.map(row=>row.id));
     context.events=[...context.events,...data.events.filter(row=>{if(known.has(row.id))return false;known.add(row.id);return true;})];
     context.cursor=data.nextCursor;
@@ -1475,11 +1584,14 @@ function applyTripRole(role) {
 }
 
 async function refreshTripPermissions() {
+  // A newer history count supersedes this count, never the trip access decision.
+  const revision=unreadRevision;
   const tripId=state.trip?.id,identity=identityId,view=loadId,sequence=++permissionSequence;
   if(!tripId)return;
   try {
     const data=await api(`/api/trips/${tripId}`);
     if(identity!==identityId || view!==loadId || sequence!==permissionSequence || state.trip?.id!==tripId || currentRoute().tripId!==tripId)return;
+    if (revision===unreadRevision) applyUnread(data.trip.unreadCount,true);
     applyTripRole(data.trip.role);
   } catch(error) {
     if(identity===identityId && view===loadId && sequence===permissionSequence && state.trip?.id===tripId) {
@@ -1488,7 +1600,7 @@ async function refreshTripPermissions() {
     }
   }
 }
-window.addEventListener('focus',()=>{if(state.memberRolesEnabled)void refreshTripPermissions();});
+window.addEventListener('focus',()=>{if(state.memberRolesEnabled && state.trip)void refreshTripPermissions();else void refreshAlerts();});
 
 function currentInvitationDialog(context) {
   return context && invitationDialog===context && dialog.open && context.form.isConnected && context.identity===identityId && context.tripId===state.trip?.id && currentRoute().tripId===context.tripId;
@@ -1700,6 +1812,7 @@ async function submitAuth(form) {
     state.adminTransferEnabled=data.features?.adminTransfer===true;
     state.memberExitEnabled=data.features?.memberExit===true;
     state.historyEnabled=data.features?.history===true;
+    state.changeAlerts=state.historyEnabled && data.features?.changeAlerts===true;
     state.atlasEnabled=data.features?.atlas===true;
     state.accountEnabled=data.features?.accountManagement===true;
     state.tripManagement=data.features?.tripManagement===true;
@@ -1841,6 +1954,8 @@ document.addEventListener('click', async event => {
   if(action==='open-transfer')openTransfer(memberDialog);
   if(action==='back-transfer')backFromTransfer(memberDialog);
   if(action==='open-history')openHistory();
+  if(action==='alerts')openHistory(true);
+  if(action==='mark-read')void markChangesRead(historyDialog);
   if(action==='back-people')backToPeople();
   if(['refresh-history','older-history','retry-history'].includes(action))void loadHistory(historyDialog,action==='older-history'||action==='retry-history'&&historyDialog?.failedOlder,true);
   if(action==='refresh-member-roles')void loadMemberRoles(memberDialog);
@@ -2017,6 +2132,7 @@ async function start() {
     state.adminTransferEnabled=data.features?.adminTransfer===true;
     state.memberExitEnabled=data.features?.memberExit===true;
     state.historyEnabled=data.features?.history===true;
+    state.changeAlerts=state.historyEnabled && data.features?.changeAlerts===true;
     state.atlasEnabled=data.features?.atlas===true;
     state.accountEnabled=data.features?.accountManagement===true;
     state.tripManagement=data.features?.tripManagement===true;

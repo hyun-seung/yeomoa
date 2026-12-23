@@ -113,17 +113,85 @@ class HistoryTest {
         assertEquals(200,editor.write("PUT","/api/account/profile",
             Map.of("version",1,"displayName","다른 여행에서 쓰는 이름")).status());
         var anonymous=Input.map("id",null,"displayName","이전 동행자");
-        var hidden=events(admin.get(path(trip))).getFirst();
+        var hidden=events(admin.get(path(trip))).getLast();
         assertEquals(event.get("id"),hidden.get("id"));
         assertEquals(anonymous,object(hidden,"actor"));
 
         var invitation=admin.write("POST",b+"/invitations",Map.of("role","viewer")).item("invitation");
         assertEquals(200,editor.write("POST","/api/invitations/accept",Map.of("token",invitation.get("token"))).status());
         assertEquals(Map.of("id",editor.id,"displayName","다른 여행에서 쓰는 이름"),
-            object(events(admin.get(path(trip))).getFirst(),"actor"));
+            object(events(admin.get(path(trip))).getLast(),"actor"));
         assertEquals(200,admin.write("POST",b+"/remove-member",
             Map.of("memberId",editor.id,"version",3,"adminVersion",1)).status());
-        assertEquals(anonymous,object(events(admin.get(path(trip))).getFirst(),"actor"));
+        assertEquals(anonymous,object(events(admin.get(path(trip))).getLast(),"actor"));
+    }
+
+    @Test void readPositionIsPrivateMonotonicAndBoundedByDisplayedActivity() throws Exception {
+        var admin=fixture.actor(null,null);
+        String trip=fixture.trip(admin), b=base(trip), read=path(trip)+"/read";
+        var viewer=fixture.actor("viewer",trip);
+        var editor=fixture.actor("editor",trip);
+        var outsider=fixture.actor(null,null);
+        fixture.reservation(admin,trip);
+        var first=events(viewer.get(path(trip))).getFirst();
+        assertEquals(true,first.get("unread"));
+        assertEquals(false,events(admin.get(path(trip))).getFirst().get("unread"));
+        var request=Map.of("throughId",first.get("id"));
+        assertEquals(404,outsider.write("PUT",read,request).status());
+        assertEquals(400,viewer.write("PUT",read,request,null).status());
+        assertEquals(403,viewer.call("PUT",read,request,Sql.id(),Map.of("X-CSRF-Token","bad")).status());
+        for(Object invalid:List.of("0",1,"01","99999999999999999999","-1","99999999999999"))
+            assertEquals(400,viewer.write("PUT",read,Map.of("throughId",invalid)).status());
+        String other=fixture.trip(viewer);
+        fixture.reservation(viewer,other);
+        assertEquals(400,viewer.write("PUT",path(other)+"/read",request).status());
+        fixture.reservation(editor,trip);
+        String key=Sql.id();
+        assertEquals(200,viewer.write("PUT",read,request,key).status());
+        assertEquals(200,viewer.write("PUT",read,request,key).status());
+        var page=viewer.get(path(trip));
+        assertEquals(1,page.data().get("unreadCount"));
+        assertEquals(List.of(true,false),events(page).stream().map(e->e.get("unread")).toList());
+        assertEquals(1,editor.get(b).item("trip").get("unreadCount"));
+        var latest=Map.of("throughId",events(page).getFirst().get("id"));
+        assertEquals(409,viewer.write("PUT",read,latest,key).status());
+        assertEquals(200,viewer.write("PUT",read,latest).status());
+        assertEquals(200,viewer.write("PUT",read,request).status());
+        assertEquals(0,viewer.get(b).item("trip").get("unreadCount"));
+        assertEquals(1,admin.get(b).item("trip").get("unreadCount"));
+        assertEquals(200,viewer.write("POST",b+"/leave",Map.of("version",1)).status());
+        assertEquals(404,viewer.write("PUT",read,request,key).status());
+    }
+
+    @Test void memberChangesAreRecordedOnceAndRejoinStartsCaughtUp() throws Exception {
+        var admin=fixture.actor(null,null);
+        String trip=fixture.trip(admin), b=base(trip);
+        var guest=fixture.actor(null,null);
+        fixture.reservation(admin,trip);
+        var token=admin.write("POST",b+"/invitations",Map.of("role","viewer")).item("invitation").get("token");
+        String key=Sql.id();
+        for(int i=0;i<2;i++)
+            assertEquals(200,guest.write("POST","/api/invitations/accept",Map.of("token",token),key).status());
+        assertEquals(0,guest.get(b).item("trip").get("unreadCount"));
+        assertEquals(1,admin.get(b).item("trip").get("unreadCount"));
+        var role=Map.of("role","editor","version",1);
+        assertEquals(200,admin.write("PUT",b+"/members/"+guest.id,role).status());
+        assertEquals(409,admin.write("PUT",b+"/members/"+guest.id,role).status());
+        assertEquals(1,guest.get(b).item("trip").get("unreadCount"));
+        assertEquals(200,admin.write("POST",b+"/remove-member",Map.of("memberId",guest.id,"version",2,"adminVersion",1)).status());
+        var removed=events(admin.get(path(trip)));
+        assertEquals(List.of("member.removed","member.editor","member.joined","reservation.created"),
+            removed.stream().map(e->e.get("eventCode")).toList());
+        assertEquals("이전 동행자",object(removed.getFirst(),"subject").get("label"));
+        fixture.reservation(admin,trip);
+        var fresh=admin.write("POST",b+"/invitations",Map.of("role","viewer")).item("invitation");
+        assertEquals(200,guest.write("POST","/api/invitations/accept",Map.of("token",fresh.get("token"))).status());
+        assertEquals(0,guest.get(b).item("trip").get("unreadCount"));
+        assertEquals(200,admin.write("POST",b+"/admin-transfer",
+            Map.of("successorId",guest.id,"adminVersion",1,"successorVersion",4)).status());
+        var transfer=events(guest.get(path(trip))).getFirst();
+        assertEquals("member.admin",transfer.get("eventCode"));
+        assertEquals(true,transfer.get("unread"));
     }
 
     @Test void keysetTiesInsertionsStrictCursorsAndBounds() throws Exception {
@@ -161,7 +229,13 @@ class HistoryTest {
         }
         var before=events(c.get(path(trip)));assertEquals(201,editor.write("POST",p,body,key).status());assertEquals(before,events(c.get(path(trip))));
         assertEquals(200,c.write("PUT",base(trip)+"/members/"+editor.id,Map.of("role","viewer","version",1)).status());
-        assertEquals(403,editor.write("POST",p,body,key).status());assertEquals(before,events(editor.get(path(trip))));
+        var downgraded=events(editor.get(path(trip)));
+        assertEquals(2,downgraded.size());
+        assertEquals("member.viewer",downgraded.getFirst().get("eventCode"));
+        assertEquals(before.getFirst().get("id"),downgraded.getLast().get("id"));
+        assertEquals(false,downgraded.getLast().get("unread"));
+        assertEquals(403,editor.write("POST",p,body,key).status());
+        assertEquals(downgraded,events(editor.get(path(trip))));
     }
     @Test void failedReorderAndDeletionHistoryRollBackVersionsOrderAndTombstone() throws Exception {
         var c=fixture.actor(null,null);String trip=fixture.trip(c),p=base(trip)+"/itinerary";
@@ -179,10 +253,14 @@ class HistoryTest {
         try {
             var config=org.flywaydb.core.Flyway.configure().dataSource(db.getDataSource()).schemas(schema).defaultSchema(schema).locations("classpath:db/migration");config.target("6").load().migrate();
             db.update("INSERT INTO "+schema+".users VALUES('u','synthetic','합성','dummy')");db.update("INSERT INTO "+schema+".trips(id,name,destination,created_at) VALUES('t','합성','합성',0),('other','합성','합성',0)");
-            db.update("INSERT INTO "+schema+".reservations(id,trip_id,title,type,booking_status,payment_status,created_at) VALUES('r','t','합성','stay','pending','unpaid',0)");config.target("latest").load().migrate();
-            assertEquals(0,db.queryForObject("SELECT count(*) FROM "+schema+".trip_history",Integer.class));assertEquals(1L,db.queryForObject("SELECT version FROM "+schema+".reservations",Long.class));
+            db.update("INSERT INTO "+schema+".reservations(id,trip_id,title,type,booking_status,payment_status,created_at) VALUES('r','t','합성','stay','pending','unpaid',0)");config.target("11").load().migrate();
+            db.update("INSERT INTO "+schema+".memberships(trip_id,user_id,role) VALUES('t','u','admin')");
+            db.update("INSERT INTO "+schema+".trip_history(trip_id,occurred_at,event_code,reservation_id,field_groups) VALUES('t',0,'reservation.created','r','{}')");
+            config.target("latest").load().migrate();
+            assertEquals(1L,db.queryForObject("SELECT read_through FROM "+schema+".memberships",Long.class));
+            assertEquals(1,db.queryForObject("SELECT count(*) FROM "+schema+".trip_history",Integer.class));assertEquals(1L,db.queryForObject("SELECT version FROM "+schema+".reservations",Long.class));
             assertThrows(org.springframework.dao.DataIntegrityViolationException.class,()->db.update("INSERT INTO "+schema+".trip_history(trip_id,actor_id,occurred_at,event_code,reservation_id,field_groups) VALUES('other','u',0,'reservation.created','r','{}')"));
-            config.load().validate();config.load().migrate();assertEquals(0,db.queryForObject("SELECT count(*) FROM "+schema+".trip_history",Integer.class));
+            config.load().validate();config.load().migrate();assertEquals(1,db.queryForObject("SELECT count(*) FROM "+schema+".trip_history",Integer.class));
         } finally {db.execute("DROP SCHEMA IF EXISTS "+schema+" CASCADE");}
     }
 }

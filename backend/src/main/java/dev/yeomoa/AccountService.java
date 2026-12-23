@@ -110,9 +110,11 @@ final class AccountService {
                         UPDATE memberships SET role='admin',version=version+1
                         WHERE trip_id=? AND user_id=? AND NOT departed
                         """,id,successor)!=1) throw changed();
+                HistoryService.memberChanged(db,id,actor,successor,"admin");
             }
             // Keep foreign keys for shared purchases and historical authorship.
             db.update("UPDATE memberships SET role='viewer',departed=true,archived=false,version=version+1 WHERE trip_id=? AND user_id=?",id,actor);
+            HistoryService.memberChanged(db,id,actor,actor,"left");
         }
         if (!choices.isEmpty()) throw changed();
         db.update("DELETE FROM invitations WHERE creator_id=? AND used_by IS NULL",actor);

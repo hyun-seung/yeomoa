@@ -57,6 +57,7 @@ final class TripLifecycle {
             UPDATE tasks SET assignee_id=NULL,version=version+1
             WHERE trip_id=? AND assignee_id=? AND NOT deleted
             """,trip,target);
+        HistoryService.memberChanged(db,trip,actor,target,removing?"removed":"left");
         // Only a completion flag may be replayed after the caller loses access.
         return MutationService.Reply.of(200,Map.of(removing?"removed":"left",true),
             removing?"member-removal":"trip-exit",trip);
@@ -105,6 +106,7 @@ final class TripLifecycle {
                     || !"55P03".equals(sql.getSQLState())) throw busy;
             throw new DomainFailure(409,"TRANSFER_BUSY","다른 변경을 처리하고 있어요. 잠시 후 동행 권한을 다시 확인해 주세요.");
         }
+        HistoryService.memberChanged(db,trip,actor,next,"admin");
         // This acknowledges the operation, not the caller's current role. Always reload permissions.
         return MutationService.Reply.of(200,Map.of("transferred",true),"admin-transfer",trip);
     }

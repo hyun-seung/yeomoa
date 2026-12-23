@@ -26,7 +26,8 @@ public class HistoryService {
         final String code;
         Field(String code) {this.code=code;}
     }
-    void lock(String trip,boolean shared) {
+    void lock(String trip,boolean shared) { lock(db,trip,shared); }
+    private static void lock(JdbcTemplate db,String trip,boolean shared) {
         if(!TransactionSynchronizationManager.isActualTransactionActive())throw new IllegalStateException("History requires a transaction");
         // Writers take this last and retain it through commit. Reads cannot pass an uncommitted append.
         db.queryForObject("SELECT pg_advisory_xact_lock"+(shared?"_shared":"")+"(hashtextextended(?,7))",Object.class,"trip-history:"+trip);
@@ -36,6 +37,42 @@ public class HistoryService {
         String groups="{"+String.join(",",fields.stream().map(f->f.code).toList())+"}";
         db.update("INSERT INTO trip_history(trip_id,actor_id,occurred_at,event_code,reservation_id,entry_id,day,field_groups) VALUES(?,?,?,?,?,?,?,?::text[])",trip,actor,System.currentTimeMillis(),event.code,reservation,entry,day,groups);
     }
+    // Share the same commit order as reservation and itinerary events.
+    static void memberChanged(JdbcTemplate db,String trip,String actor,String target,String event) {
+        lock(db,trip,false);
+        long id=db.queryForObject("""
+            INSERT INTO trip_history(trip_id,actor_id,occurred_at,event_code,member_id,field_groups)
+            VALUES(?,?,?,?,?,'{}') RETURNING id
+            """,Long.class,trip,actor,System.currentTimeMillis(),"member."+event,target);
+        if ("joined".equals(event)) {
+            Input.changed(db.update("UPDATE memberships SET read_through=? WHERE trip_id=? AND user_id=? AND NOT departed",
+                id,trip,target));
+        }
+    }
+
+    long unread(String trip,String actor) {
+        return db.queryForObject("""
+            SELECT count(*) FROM memberships m JOIN trip_history h ON h.trip_id=m.trip_id
+            WHERE m.trip_id=? AND m.user_id=? AND NOT m.departed
+              AND h.id>m.read_through AND h.actor_id IS DISTINCT FROM m.user_id
+            """,Long.class,trip,actor);
+    }
+
+    MutationService.Reply acknowledge(String trip,String actor,Object raw) {
+        Object value=Input.object(raw,List.of("throughId")).get("throughId");
+        long through;
+        try {
+            if (!(value instanceof String id) || !id.matches("[1-9][0-9]{0,18}")) throw invalidPage();
+            through=Long.parseLong(id);
+        } catch(NumberFormatException e) { throw invalidPage(); }
+        // Lock the reader first. Never acknowledge activity newer than the supplied page.
+        if (Sql.one(db,"SELECT read_through FROM memberships WHERE trip_id=? AND user_id=? AND NOT departed FOR UPDATE",trip,actor)==null)
+            throw DomainFailure.notFound();
+        if (Sql.one(db,"SELECT id FROM trip_history WHERE trip_id=? AND id=?",trip,through)==null) throw invalidPage();
+        db.update("UPDATE memberships SET read_through=greatest(read_through,?) WHERE trip_id=? AND user_id=?",through,trip,actor);
+        return MutationService.Reply.of(200,Map.of("throughId",value),"history-read",trip);
+    }
+
     record Cursor(long upper,long before) {}
     static DomainFailure invalidPage() {return new DomainFailure(400,"INVALID_HISTORY_PAGE","변경 이력의 조회 조건이 올바르지 않아요. 처음부터 다시 열어 주세요.");}
     static int limit(String value) {
@@ -69,12 +106,15 @@ public class HistoryService {
                 if(!Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM trip_history WHERE trip_id=? AND id=?)",Boolean.class,trip,anchor)))throw invalidPage();
             upper=page.upper();
         }
+        long readThrough=db.queryForObject("SELECT read_through FROM memberships WHERE trip_id=? AND user_id=?",Long.class,trip,actor);
         List<Map<String,Object>> rows=db.query("""
-            SELECT h.id,h.occurred_at,h.event_code,h.reservation_id,h.entry_id,h.day,h.field_groups,
+            SELECT h.id,h.occurred_at,h.event_code,h.actor_id,target.display_name AS target_name,h.reservation_id,h.entry_id,h.day,h.field_groups,
               m.user_id AS member_id,u.display_name,r.title AS reservation_title,e.title AS entry_title
             FROM trip_history h
             LEFT JOIN memberships m ON m.trip_id=h.trip_id AND m.user_id=h.actor_id AND NOT m.departed
             LEFT JOIN users u ON u.id=m.user_id
+            LEFT JOIN memberships tm ON tm.trip_id=h.trip_id AND tm.user_id=h.member_id AND NOT tm.departed
+            LEFT JOIN users target ON target.id=tm.user_id
             LEFT JOIN reservations r ON r.trip_id=h.trip_id AND r.id=h.reservation_id
             LEFT JOIN itinerary_entries e ON e.trip_id=h.trip_id AND e.id=h.entry_id AND NOT e.deleted
             WHERE h.trip_id=? AND h.id<=? AND (?::bigint IS NULL OR h.id<?::bigint)
@@ -85,15 +125,21 @@ public class HistoryService {
                 String title=reservation!=null?rs.getString("reservation_title"):rs.getString("entry_title");
                 String state=day!=null?"day":title!=null?"current":"unavailable";
                 String label=day!=null?day+" 일정":title!=null?title:reservation!=null?"확인할 수 없는 예약":"삭제되었거나 확인할 수 없는 일정";
+                if (rs.getString("event_code").startsWith("member.")) {
+                    kind="member";
+                    state="current";
+                    label=Objects.requireNonNullElse(rs.getString("target_name"),"이전 동행자");
+                }
+                boolean unread=rs.getLong("id")>readThrough && !actor.equals(rs.getString("actor_id"));
                 java.sql.Array array=rs.getArray("field_groups");List<String> fields;
                 try {fields=List.of((String[])array.getArray());}finally {array.free();}
-                return Input.map("id",Long.toString(rs.getLong("id")),"eventCode",rs.getString("event_code"),"occurredAt",Instant.ofEpochMilli(rs.getLong("occurred_at")).toString(),
+                return Input.map("id",Long.toString(rs.getLong("id")),"unread",unread,"eventCode",rs.getString("event_code"),"occurredAt",Instant.ofEpochMilli(rs.getLong("occurred_at")).toString(),
                     "actor",Input.map("id",rs.getString("member_id"),"displayName",Objects.requireNonNullElse(rs.getString("display_name"),"이전 동행자")),
                     "subject",Input.map("kind",kind,"id",reservation!=null?reservation:entry,"day",day,"label",label,"labelState",state),"fieldGroups",fields);
             },trip,upper,page==null?null:page.before(),page==null?null:page.before(),limit+1);
         boolean more=rows.size()>limit;
         if(more)rows=new ArrayList<>(rows.subList(0,limit));
         String next=more?cursor(trip,upper,Long.parseLong((String)rows.getLast().get("id"))):null;
-        return Input.map("events",rows,"nextCursor",next);
+        return Input.map("events",rows,"nextCursor",next,"unreadCount",unread(trip,actor));
     }
 }

@@ -13,7 +13,7 @@ final class ApiResponses {
         Map<String, Object> body = new LinkedHashMap<>(result.body());
         body.put("features", Map.ofEntries(
             Map.entry("places",true), Map.entry("itinerary",true), Map.entry("maps",true),
-            Map.entry("invitationManagement",true), Map.entry("memberRoles",true), Map.entry("history",true),
+            Map.entry("invitationManagement",true), Map.entry("memberRoles",true), Map.entry("history",true), Map.entry("changeAlerts",true),
             Map.entry("atlas",true), Map.entry("expenses",true), Map.entry("accountManagement",true),
             Map.entry("tripManagement",true), Map.entry("adminTransfer",true), Map.entry("memberExit",true)));
         return body;

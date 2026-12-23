@@ -33,7 +33,7 @@ public class TripService {
         }
     }
     List<Map<String,Object>> list(String actor) {
-        return db.queryForList("SELECT t.*,m.role,m.archived,m.archive_version,(SELECT count(*) FROM memberships a WHERE a.trip_id=t.id AND NOT a.departed) AS member_count FROM trips t JOIN memberships m ON m.trip_id=t.id WHERE m.user_id=? AND NOT m.departed ORDER BY t.created_at DESC,t.id COLLATE \"C\"",actor).stream().map(Sql::publicRow).toList();
+        return db.queryForList("SELECT t.*,m.role,m.archived,m.archive_version,(SELECT count(*) FROM trip_history h WHERE h.trip_id=t.id AND h.id>m.read_through AND h.actor_id IS DISTINCT FROM m.user_id) AS unread_count,(SELECT count(*) FROM memberships a WHERE a.trip_id=t.id AND NOT a.departed) AS member_count FROM trips t JOIN memberships m ON m.trip_id=t.id WHERE m.user_id=? AND NOT m.departed ORDER BY t.created_at DESC,t.id COLLATE \"C\"",actor).stream().map(Sql::publicRow).toList();
     }
     Map<String,Object> get(String trip,String actor) {
         String role=member(trip,actor,"read",true);
@@ -60,6 +60,7 @@ public class TripService {
         if(((Number)current.get("version")).longValue()!=version || version==9007199254740991L || role.equals(current.get("role")))
             throw new DomainFailure(409,"MEMBER_CHANGED","동행 권한이 변경되었어요. 새로고침 후 현재 권한을 확인하고 다시 선택해 주세요.");
         db.update("UPDATE memberships SET role=?,version=version+1 WHERE trip_id=? AND user_id=?",role,trip,target);
+        HistoryService.memberChanged(db,trip,actor,target,role);
         return MutationService.Reply.of(200,Map.of("member",managedMember(trip,actor,target)),"member-role",trip);
     }
     static String roleTarget(String text) {
@@ -161,6 +162,7 @@ public class TripService {
                 """,i.get("role"),trip,actor));
         }
         Input.changed(db.update("UPDATE invitations SET used_by=?,version=version+1 WHERE token_hash=? AND version<9007199254740991",actor,AuthenticationService.digest(token)));
+        HistoryService.memberChanged(db,trip,actor,actor,"joined");
         return MutationService.Reply.of(200,Input.map("tripId",trip,"role",i.get("role")),"membership",trip);
     }
 }
