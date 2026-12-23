@@ -10,7 +10,7 @@ import org.springframework.stereotype.Service;
 public class ReservationService {
     final JdbcTemplate db; final TripService trips; final HistoryService history;
     static final String SELECT="SELECT r.*,(SELECT count(*) FROM attachments a WHERE a.reservation_id=r.id AND a.state='ready') AS file_count FROM reservations r";
-    static final List<String> FIELDS=List.of("title","type","bookingStatus","paymentStatus","provider","confirmationNumber","startLocal","startZone","endLocal","endZone","amount","currency");
+    static final List<String> FIELDS=List.of("title","type","bookingStatus","paymentStatus","provider","confirmationNumber","startLocal","startZone","endLocal","endZone","amount","currency","cancelByLocal","cancelByZone");
     static final Set<String> ZONES=new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
     static {ZONES.addAll(ZoneId.getAvailableZoneIds());ZONES.addAll(List.of("UTC","EST","MST","HST"));}
     ReservationService(JdbcTemplate db,TripService trips,HistoryService history) {this.db=db;this.trips=trips;this.history=history;}
@@ -22,7 +22,10 @@ public class ReservationService {
         r.put("bookingStatus",Input.choice(Input.defaultValue(b,"bookingStatus","pending"),List.of("pending","confirmed","cancelled"),"INVALID_BOOKING_STATUS","예약 상태를 확인해 주세요."));
         r.put("paymentStatus",Input.choice(Input.defaultValue(b,"paymentStatus","unpaid"),List.of("unpaid","paid","on-arrival","refunded"),"INVALID_PAYMENT_STATUS","결제 상태를 확인해 주세요."));
         r.put("provider",Input.optional(b.get("provider"),"예약처",100));r.put("confirmationNumber",Input.optional(b.get("confirmationNumber"),"예약번호",100));
-        for(String end:List.of("start","end")) {
+        if (b.containsKey("cancelByLocal") != b.containsKey("cancelByZone"))
+            throw new DomainFailure(400,"PAIRED_TIME","취소 기한과 타임존을 함께 입력하거나 지워 주세요.");
+        for(String end:List.of("start","end","cancelBy")) {
+            if (editing && end.equals("cancelBy") && !b.containsKey("cancelByLocal")) continue;
             Object local=empty(b.get(end+"Local")),zone=empty(b.get(end+"Zone"));
             if((local==null)!=(zone==null)) throw new DomainFailure(400,"PAIRED_TIME","현지 날짜·시각과 IANA 타임존을 함께 입력해 주세요.");
             if(local!=null) {
@@ -30,6 +33,8 @@ public class ReservationService {
                 Input.date(((String)local).substring(0,10));
                 if(!(zone instanceof String z) || z.length()>100 || !z.matches("[A-Za-z_]+(?:/[A-Za-z0-9_+\\-]+)*")) throw new DomainFailure(400,"INVALID_ZONE","Asia/Seoul 같은 IANA 타임존을 입력해 주세요.");
                 if(!ZONES.contains((String)zone))throw new DomainFailure(400,"INVALID_ZONE","알려진 IANA 타임존을 입력해 주세요.");
+                if (end.equals("cancelBy") && ScheduleReminders.resolve(s,z)==null)
+                    throw new DomainFailure(400,"INVALID_LOCAL_TIME","선택한 시간대에 없거나 두 번 발생하는 취소 시각이에요. 예약처의 기한과 시간대를 확인해 주세요.");
             }
             r.put(end+"Local",local);r.put(end+"Zone",zone);
         }
@@ -53,14 +58,20 @@ public class ReservationService {
         boolean editing=id!=null;if(!editing)id=Sql.id();
         Map<String,Object> old=editing?Sql.one(db,"SELECT * FROM reservations WHERE trip_id=? AND id=? FOR UPDATE",trip,id):null;
         if(editing && old==null)throw DomainFailure.notFound();
+        // Old clients omit both fields. Preserve the locked version on unrelated edits.
+        if (editing && !in.containsKey("cancelByLocal")) {
+            in=new LinkedHashMap<>(in);
+            in.put("cancelByLocal",old.get("cancel_by_local"));
+            in.put("cancelByZone",old.get("cancel_by_zone"));
+        }
         List<HistoryService.Field> changed=editing?changes(old,in):List.of();
         List<Object> params=new ArrayList<>();for(String f:FIELDS)params.add(in.get(f));
         if(editing) {
             params.add(id);params.add(trip);params.add(in.get("version"));
-            Input.changed(db.update("UPDATE reservations SET title=?,type=?,booking_status=?,payment_status=?,provider=?,confirmation_number=?,start_local=?,start_zone=?,end_local=?,end_zone=?,amount=?,currency=?,version=version+1 WHERE id=? AND trip_id=? AND version=? AND version<9007199254740991",params.toArray()));
+            Input.changed(db.update("UPDATE reservations SET title=?,type=?,booking_status=?,payment_status=?,provider=?,confirmation_number=?,start_local=?,start_zone=?,end_local=?,end_zone=?,amount=?,currency=?,cancel_by_local=?,cancel_by_zone=?,version=version+1 WHERE id=? AND trip_id=? AND version=? AND version<9007199254740991",params.toArray()));
         } else {
             params.add(id);params.add(trip);params.add(System.currentTimeMillis());
-            db.update("INSERT INTO reservations(title,type,booking_status,payment_status,provider,confirmation_number,start_local,start_zone,end_local,end_zone,amount,currency,id,trip_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",params.toArray());
+            db.update("INSERT INTO reservations(title,type,booking_status,payment_status,provider,confirmation_number,start_local,start_zone,end_local,end_zone,amount,currency,cancel_by_local,cancel_by_zone,id,trip_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",params.toArray());
         }
         if(!editing || !changed.isEmpty()) {
             HistoryService.Event event=!editing?HistoryService.Event.RESERVATION_CREATED:

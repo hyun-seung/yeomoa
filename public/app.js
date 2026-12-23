@@ -45,7 +45,7 @@ function currentRoute() {
   const invite = /^invite\/([A-Za-z0-9_-]{43})$/.exec(hash);
   if (invite) return {screen:'invite', token:invite[1]};
   const trip = /^trip\/([a-zA-Z0-9-]+)\/(home|prep|bookings|map|schedule)(?:\/([a-zA-Z0-9-]+))?$/.exec(hash);
-  return trip ? {tripId:trip[1], screen:trip[2],reservationId:trip[2]==='bookings' ? trip[3] : undefined,entryId:trip[2]==='schedule'?trip[3]:undefined} : {screen:'trips'};
+  return trip ? {tripId:trip[1], screen:trip[2],taskId:trip[2]==='prep'?trip[3]:undefined,reservationId:trip[2]==='bookings' ? trip[3] : undefined,entryId:trip[2]==='schedule'?trip[3]:undefined} : {screen:'trips'};
 }
 const tripHref = screen => `#trip/${state.trip.id}/${screen}`;
 const dateRange = trip => trip.startDate ? `${trip.startDate.replaceAll('-','.')} — ${trip.endDate.replaceAll('-','.')}` : '날짜 미정';
@@ -122,6 +122,7 @@ function clearIdentity(purge=true) {
   state.historyEnabled=false;
   state.changeAlerts=false;
   reminderLead=null;
+  deadlineDays=null;
   state.invitationManagementEnabled=false;
   pendingPlaceWrites.clear(); placeFilter='all'; placeSearch=''; placesTrip=null;
   pendingItineraryWrites.clear();selectedDay='';routeMode='auto';itineraryTrip=null;
@@ -167,16 +168,26 @@ function renderShell() {
 
 const reminderOptions = new Map([[10,'10분 전'],[30,'30분 전'],[60,'1시간 전'],[180,'3시간 전'],[0,'끄기']]);
 const reminderKey = () => 'yeomoa-reminder-lead:' + state.user.id;
+const deadlineOptions = new Map([[1,'1일 전'],[3,'3일 전'],[0,'끄기']]);
+const deadlineKey = () => 'yeomoa-deadline-days:' + state.user.id;
+let deadlineDays = null;
 let reminderLead = null;
 let reminderWindow;
+
+function storedChoice(key, options, fallback) {
+  try {
+    const value = localStorage.getItem(key);
+    if (value !== null && options.has(Number(value))) return Number(value);
+  } catch {}
+  return fallback;
+}
 
 function setReminders(data) {
   if (!data && !reminderWindow) return;
   reminderWindow = Array.isArray(data?.items) ? {...data, received:performance.now()} : null;
-  if (reminderWindow && reminderLead === null) {
-    let stored;
-    try { stored = localStorage.getItem(reminderKey()); } catch {}
-    reminderLead = stored != null && reminderOptions.has(Number(stored)) ? Number(stored) : 30;
+  if (reminderWindow) {
+    reminderLead ??= storedChoice(reminderKey(),reminderOptions,30);
+    deadlineDays ??= storedChoice(deadlineKey(),deadlineOptions,1);
   }
   renderReminders();
 }
@@ -192,12 +203,58 @@ function reminderSettings() {
   </div>`;
 }
 
+function deadlineSettings() {
+  if (!reminderWindow?.taskDeadlines) return '';
+  const options = [...deadlineOptions].map(([value,label]) =>
+    `<option value="${value}" ${value===deadlineDays?'selected':''}>${label}</option>`).join('');
+  return `<div class="reminder-settings">
+    <div><label for="deadline-days">${icon('bell')} 마감 알림</label>
+    <p id="deadline-help">이 브라우저에서 여행을 열면 준비 마감일과 예약 취소 기한을 함께 알려드려요.</p></div>
+    <select id="deadline-days" aria-describedby="deadline-help">${options}</select>
+  </div>`;
+}
+
+function taskDueLabel(day,today) {
+  if (day<today) return '기한 지남';
+  if (day===today) return '오늘 마감';
+  if (day===shiftDay(today,1)) return '내일 마감';
+  return prettyDate(day)+' 마감';
+}
+
+function deadlineLinks(now) {
+  if (!deadlineDays || !reminderWindow?.taskDeadlines) return [];
+  const cancellations = reminderWindow.cancelDeadlines.filter(item =>
+    item.at>now && item.at<=now+deadlineDays*86400000);
+  const today = localToday();
+  const last = shiftDay(today,deadlineDays);
+  const tasks = reminderWindow.taskDeadlines.filter(task=>task.dueDate<=last);
+  // Keep current tasks ahead of a backlog, and show the most recent overdue dates first.
+  const ordered = [...tasks.filter(task=>task.dueDate>=today), ...tasks.filter(task=>task.dueDate<today).reverse()];
+  // Compare calendar days on this device without inventing an hour for a task.
+  // Stable sorting leaves timed cutoffs first on the same day.
+  const links = cancellations.map(item=>{
+    const date = new Date(item.at);
+    const day = date.getFullYear()*10000 + (date.getMonth()+1)*100 + date.getDate();
+    return {day,html:reminderLink(item,now)};
+  });
+  for (const task of ordered.slice(0,5)) {
+    const day = task.dueDate<today ? Number.MAX_SAFE_INTEGER : Number(task.dueDate.replaceAll('-',''));
+    const html = `<a class="reminder-link" data-edge="task" href="${tripHref('prep')}/${encodeURIComponent(task.id)}">
+      <span>${icon('prep')}${taskDueLabel(task.dueDate,today)}</span>
+      <div><strong>${esc(task.name)}</strong>
+      <small>준비 · ${esc(task.dueDate)}까지${task.scope==='private'?' · 나만 보기':''}</small></div>
+      ${icon('right')}</a>`;
+    links.push({day,html});
+  }
+  return links.sort((a,b)=>a.day-b.day).map(link=>link.html);
+}
+
 function reminderLink(item,now) {
   const plan = item.kind === 'plan';
   const href = tripHref(plan ? 'schedule' : 'bookings') + '/' + encodeURIComponent(item.id);
   const labels = item.kind === 'stay' ? ['체크인','체크아웃'] :
     ['flight','transport'].includes(item.kind) ? ['출발','도착'] : ['시작','종료'];
-  const label = plan ? '일정' : labels[item.edge === 'start' ? 0 : 1];
+  const label = item.edge==='cancel' ? '취소 기한' : plan ? '일정' : labels[item.edge === 'start' ? 0 : 1];
   const minutes = Math.ceil((item.at - now) / 60000);
   const time = minutes < 60 ? minutes+'분' : Math.floor(minutes/60)+'시간'+(minutes%60 ? ' '+minutes%60+'분' : '');
   return `<a class="reminder-link" data-edge="${esc(item.edge)}" href="${href}">
@@ -208,18 +265,23 @@ function reminderLink(item,now) {
 }
 
 function renderReminders() {
-  const panel = document.querySelector('#reminders');
-  if (!panel) return;
-  const now = reminderWindow && reminderWindow.checkedAt + (performance.now() - reminderWindow.received);
-  const items = reminderWindow && state.trip && reminderLead && navigator.onLine
+  const active = reminderWindow && state.trip && navigator.onLine;
+  const now = active && reminderWindow.checkedAt + (performance.now() - reminderWindow.received);
+  const items = active && reminderLead
     ? reminderWindow.items.filter(item => item.at > now && item.at <= now + reminderLead * 60000) : [];
-  panel.hidden = !items.length;
-  if (!items.length) {panel.textContent='';return;}
+  renderReminderPanel('#reminders','다가오는 일정',items.map(item=>reminderLink(item,now)));
+  renderReminderPanel('#deadlines','마감 알림',active ? deadlineLinks(now) : []);
+}
+
+function renderReminderPanel(selector,title,links) {
+  const panel = document.querySelector(selector);
+  if (!panel) return;
+  panel.hidden = !links.length;
+  if (!links.length) {panel.textContent='';return;}
   const expanded = panel.querySelector('details')?.open;
   const focused = panel.contains(document.activeElement) && document.activeElement;
-  const links = items.map(item => reminderLink(item,now));
-  panel.innerHTML = links[0] + (items.length > 1
-    ? `<details ${expanded?'open':''}><summary>다가오는 일정 ${items.length-1}건 더 보기</summary>${links.slice(1).join('')}</details>` : '');
+  panel.innerHTML = links[0] + (links.length > 1
+    ? `<details ${expanded?'open':''}><summary>${title} ${links.length-1}건 더 보기</summary>${links.slice(1).join('')}</details>` : '');
   if (focused) {
     const same = [...panel.querySelectorAll('a')].find(link =>
       link.href === focused.href && link.dataset.edge === focused.dataset.edge);
@@ -537,9 +599,15 @@ function progressBlock() {
 }
 function taskRow(task,editable) {
   const owner=state.members.find(m=>m.id===task.assigneeId);
-  const due=task.dueDate&&task.status!=='done'&&task.status!=='na' ? task.dueDate===localToday()?'<span class="tag peach">오늘</span>':`<time datetime="${task.dueDate}">${Number(task.dueDate.slice(5,7))}.${Number(task.dueDate.slice(8))}까지</time>`:'';
+  const day=task.dueDate, today=localToday();
+  let due='';
+  if (day && !['done','na'].includes(task.status)) {
+    const urgent=day<=shiftDay(today,1);
+    const label=urgent ? (day<today ? day+' · ' : '')+taskDueLabel(day,today) : Number(day.slice(5,7))+'.'+Number(day.slice(8))+'까지';
+    due=`<time datetime="${day}" class="${urgent?'tag peach':''}">${label}</time>`;
+  }
   const body=`<span>${esc(task.name)}</span>${task.scope==='private'?`<span role="img" aria-label="나만 보기">${icon('lock')}</span>`:''}${task.status==='progress'?'<span class="tag blue">진행 중</span>':task.status==='na'?'<span class="tag">해당 없음</span>':''}${showOwners&&owner?`<span class="tag owner-tag">${esc(owner.displayName)} 담당</span>`:''}<i></i>${due}`;
-  return `<li class="task ${task.status==='done'?'done':''}"><button class="tick" type="button" data-action="toggle-task" data-id="${task.id}" aria-label="${esc(task.name)} · ${task.status==='done'?'할 일로 바꾸기':'완료로 바꾸기'}" aria-pressed="${task.status==='done'}" ${!canWrite()||task.status==='na'?'disabled':''}><span>${task.status==='done'?icon('check'):task.status==='na'?'–':''}</span></button>${canWrite()?`<button class="task-name" type="button" data-action="edit-task" data-id="${task.id}">${body}</button>`:`<div class="task-name">${body}</div>`}</li>`;
+  return `<li tabindex="-1" id="task-${task.id}" class="task ${task.status==='done'?'done':''}"><button class="tick" type="button" data-action="toggle-task" data-id="${task.id}" aria-label="${esc(task.name)} · ${task.status==='done'?'할 일로 바꾸기':'완료로 바꾸기'}" aria-pressed="${task.status==='done'}" ${!canWrite()||task.status==='na'?'disabled':''}><span>${task.status==='done'?icon('check'):task.status==='na'?'–':''}</span></button>${canWrite()?`<button class="task-name" type="button" data-action="edit-task" data-id="${task.id}">${body}</button>`:`<div class="task-name">${body}</div>`}</li>`;
 }
 const section=(key,title,count='')=>`<div class="section"><h2>${icon(key)}${title}${count!==''?`<span>${count}</span>`:''}</h2><a href="${tripHref(key)}" aria-label="${title} 전체 보기">전체 보기 ${icon('right')}</a></div>`;
 function bookingRow(item) {
@@ -564,7 +632,7 @@ function renderTrip() {
   const readOnly=!canWrite()?'<p class="notice">열람 권한으로 보고 있어요. 여행과 공동 정보는 변경할 수 없어요.</p>':'';
   const taskList=resourceMessage('tasks','준비')+(ready?(tasks.length?`<ul class="tasks">${tasks.map(t=>taskRow(t,true)).join('')}</ul>`:empty(state.tasks.length?'이 상태의 항목은 없어요.':'준비할 일을 추가해 보세요.','담당자를 정하지 않아도 추가할 수 있어요.')):'');
   if(prep) {
-    content.innerHTML=heading('', '출발 전 할 일','필요한 것만 적고, 끝낸 일은 체크하세요.',canWrite()?button('add-task',icon('plus')+'할 일 추가'):'')+readOnly+`<section class="panel focus">${ready?progressBlock():''}<div class="prep-toolbar"><div class="filter-row" aria-label="준비 상태 필터">${[['all','전체'],...Object.entries(statusNames)].map(([value,label])=>`<button class="chip" type="button" data-action="filter" data-value="${value}" aria-pressed="${filter===value}">${label}</button>`).join('')}</div><button class="secondary" type="button" data-action="owners" aria-pressed="${showOwners}">${icon('people')}담당 ${showOwners?'숨기기':'보기'}</button></div>${resourceMessage('members','동행')}${taskList}<p class="hint">내가 볼 수 있는 항목 기준 · ‘해당 없음’은 준비율에서 제외해요. 나만 보기 항목은 작성자만 볼 수 있어요.</p></section>`;
+    content.innerHTML=heading('', '출발 전 할 일','필요한 것만 적고, 끝낸 일은 체크하세요.',canWrite()?button('add-task',icon('plus')+'할 일 추가'):'')+readOnly+deadlineSettings()+`<section class="panel focus">${ready?progressBlock():''}<div class="prep-toolbar"><div class="filter-row" aria-label="준비 상태 필터">${[['all','전체'],...Object.entries(statusNames)].map(([value,label])=>`<button class="chip" type="button" data-action="filter" data-value="${value}" aria-pressed="${filter===value}">${label}</button>`).join('')}</div><button class="secondary" type="button" data-action="owners" aria-pressed="${showOwners}">${icon('people')}담당 ${showOwners?'숨기기':'보기'}</button></div>${resourceMessage('members','동행')}${taskList}<p class="hint">내가 볼 수 있는 항목 기준 · ‘해당 없음’은 준비율에서 제외해요. 나만 보기 항목은 작성자만 볼 수 있어요.</p></section>`;
     return;
   }
   const bookings=upcomingReservations(state.reservations, globalThis.YeomoaMaps?.uniqueInstant), bookingsReady=state.resources.reservations?.status==='ready';
@@ -803,11 +871,11 @@ function renderReservations() {
   const item=state.reservation;
   const readOnly=canWrite() ? '' : '<p class="notice">열람 권한이에요. 예약과 자료를 볼 수 있으며 추가·수정·삭제는 할 수 없어요.</p>';
   if (!item) {
-    content.innerHTML=heading('YOUR RESERVATIONS','예약도 한곳에.','예약 상태와 결제 상태를 따로 확인하세요.',canWrite() ? button('add-reservation',icon('plus')+'예약 추가') : '')+readOnly+
+    content.innerHTML=heading('YOUR RESERVATIONS','예약도 한곳에.','예약 상태와 결제 상태를 따로 확인하세요.',canWrite() ? button('add-reservation',icon('plus')+'예약 추가') : '')+readOnly+deadlineSettings()+
       (state.reservations.length ? `<section class="panel focus reservation-rows" aria-label="예약 목록">${state.reservations.map(bookingRow).join('')}</section>` : empty('아직 예약이 없어요.','이름과 종류만 정하고, 예약 자료를 함께 모아 보세요.'));
     return;
   }
-  const extras=[['예약처',item.provider],['예약번호',item.confirmationNumber],['시작 · 현지 시각',item.startLocal ? `${item.startLocal.replace('T',' ')} (${item.startZone})` : null],['종료 · 현지 시각',item.endLocal ? `${item.endLocal.replace('T',' ')} (${item.endZone})` : null],['금액 · 원 통화',item.amount!==null ? `${item.amount} ${item.currency}` : null]].filter(([,value]) => value);
+  const extras=[['예약처',item.provider],['예약번호',item.confirmationNumber],['시작 · 현지 시각',item.startLocal ? `${item.startLocal.replace('T',' ')} (${item.startZone})` : null],['종료 · 현지 시각',item.endLocal ? `${item.endLocal.replace('T',' ')} (${item.endZone})` : null],['취소 기한 · 현지 시각',item.cancelByLocal ? `${item.cancelByLocal.replace('T',' ')} (${item.cancelByZone})` : null],['금액 · 원 통화',item.amount!==null ? `${item.amount} ${item.currency}` : null]].filter(([,value]) => value);
   content.innerHTML=`<a class="text-link" href="${tripHref('bookings')}">← 예약 목록</a>`+heading('RESERVATION DETAILS',item.title,'예약과 결제 상태는 파일 업로드로 바뀌지 않아요.',canWrite() ? button('edit-reservation','예약 수정','secondary') : '')+readOnly+
     `<section class="panel reservation-info">${reservationBadges(item)}${extras.length ? `<dl class="reservation-facts">${extras.map(([label,value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>` : '<p class="hint">예약처·현지 시각·금액은 필요할 때 수정에서 추가하세요.</p>'}</section>
     <section class="panel attachment-panel"><div class="section-heading"><div><span class="section-kicker">KEEP IT TOGETHER</span><h2>첨부자료 <span id="file-count">${state.attachments.length} / 10개</span></h2></div></div><p class="hint" id="file-help">JPEG·PNG·WebP·PDF · 파일당 최대 20MB(20,000,000바이트) · 예약당 최대 10개. HEIC/HEIF는 지원 형식으로 변환해 주세요.</p>
@@ -828,7 +896,16 @@ function showReservationForm(editing=false) {
   const item=editing ? state.reservation : {};
   const select=(name,values,value) => `<select name="${name}">${Object.entries(values).map(([key,label]) => `<option value="${key}" ${key===value ? 'selected' : ''}>${label}</option>`).join('')}</select>`;
   const field=(label,name,type='text',max=100) => `<label>${label}<input name="${name}" type="${type}" ${type==='text' ? `maxlength="${max}"` : ''} value="${esc(item[name])}" ${name==='amount' ? 'inputmode="decimal"' : ''}></label>`;
-  showDialog(editing ? '예약 정보 수정' : '예약을 모아 보세요.',`<p>이름과 종류만 입력하면 돼요. 나머지는 선택이에요.</p><form id="reservation-form" data-trip-id="${state.trip.id}" data-reservation-id="${item.id || ''}" data-version="${item.version || ''}"><div class="form-fields"><label>예약 이름<input name="title" required maxlength="100" value="${esc(item.title)}"></label><label>예약 종류${select('type',reservationTypes,item.type || 'flight')}</label><details class="extra-options"><summary>추가 옵션 <span>상태·예약처·일시·금액</span></summary><div class="extra-fields"><label>예약 상태${select('bookingStatus',bookingNames,item.bookingStatus || 'pending')}</label><label>결제 상태${select('paymentStatus',paymentNames,item.paymentStatus || 'unpaid')}</label>${field('예약처 · 선택','provider')}${field('예약번호 · 선택','confirmationNumber')}${field('시작 · 현지 날짜와 시각','startLocal','datetime-local')}${field('시작 IANA 타임존 · 예: Asia/Seoul','startZone')}${field('종료 · 현지 날짜와 시각','endLocal','datetime-local')}${field('종료 IANA 타임존 · 예: America/Los_Angeles','endZone')}${field('금액 · 원 통화의 십진수','amount','text',60)}${field('통화 · 대문자 3자, 예: KRW','currency','text',3)}<p class="hint">현지 시각과 타임존, 금액과 통화는 각각 함께 입력하세요. 자동 환산·결제·예약 연동은 없어요.</p></div></details></div>${formEnd(editing ? '수정 저장' : '예약 만들기')}</form>`);
+  const cutoff = reminderWindow?.cancelDeadlines || Object.hasOwn(item,'cancelByLocal')
+    ? `<details class="extra-options cancel-options" ${item.cancelByLocal?'open':''}>
+        <summary>취소 기한 <span>선택 · 마감 알림</span></summary>
+        <div class="extra-fields">
+          ${field('취소 기한 · 현지 날짜와 시각','cancelByLocal','datetime-local')}
+          ${field('기준 시간대 · 예: Asia/Seoul','cancelByZone')}
+          <p class="hint">예약처가 안내한 날짜와 시간대를 입력하세요. 자동으로 취소되지 않아요. 기한을 지우려면 두 칸을 모두 비워 주세요.</p>
+        </div>
+      </details>` : '';
+  showDialog(editing ? '예약 정보 수정' : '예약을 모아 보세요.',`<p>이름과 종류만 입력하면 돼요. 나머지는 선택이에요.</p><form id="reservation-form" data-trip-id="${state.trip.id}" data-reservation-id="${item.id || ''}" data-version="${item.version || ''}"><div class="form-fields"><label>예약 이름<input name="title" required maxlength="100" value="${esc(item.title)}"></label><label>예약 종류${select('type',reservationTypes,item.type || 'flight')}</label>${cutoff}<details class="extra-options"><summary>추가 옵션 <span>상태·예약처·일시·금액</span></summary><div class="extra-fields"><label>예약 상태${select('bookingStatus',bookingNames,item.bookingStatus || 'pending')}</label><label>결제 상태${select('paymentStatus',paymentNames,item.paymentStatus || 'unpaid')}</label>${field('예약처 · 선택','provider')}${field('예약번호 · 선택','confirmationNumber')}${field('시작 · 현지 날짜와 시각','startLocal','datetime-local')}${field('시작 IANA 타임존 · 예: Asia/Seoul','startZone')}${field('종료 · 현지 날짜와 시각','endLocal','datetime-local')}${field('종료 IANA 타임존 · 예: America/Los_Angeles','endZone')}${field('금액 · 원 통화의 십진수','amount','text',60)}${field('통화 · 대문자 3자, 예: KRW','currency','text',3)}<p class="hint">현지 시각과 타임존, 금액과 통화는 각각 함께 입력하세요. 자동 환산·결제·예약 연동은 없어요.</p></div></details></div>${formEnd(editing ? '수정 저장' : '예약 만들기')}</form>`);
 }
 
 async function saveReservation(form) {
@@ -836,6 +913,16 @@ async function saveReservation(form) {
   const identity=identityId, tripId=form.dataset.tripId, id=form.dataset.reservationId;
   const path=`/api/trips/${tripId}/reservations`+(id ? '/'+id : '');
   const body=Object.fromEntries(['title','type','bookingStatus','paymentStatus','provider','confirmationNumber','startLocal','startZone','endLocal','endZone','amount','currency'].map(key => [key,form.elements[key].value || null]));
+  if (form.elements.cancelByLocal) {
+    body.cancelByLocal=form.elements.cancelByLocal.value || null;
+    body.cancelByZone=form.elements.cancelByZone.value.trim() || null;
+    if (!!body.cancelByLocal !== !!body.cancelByZone) {
+      form.querySelector('.cancel-options').open=true;
+      form.querySelector('.form-error').textContent='취소 기한과 기준 시간대를 함께 입력해 주세요.';
+      (body.cancelByLocal ? form.elements.cancelByZone : form.elements.cancelByLocal).focus();
+      return;
+    }
+  }
   if (id) body.version=Number(form.dataset.version);
   const method=id ? 'PUT' : 'POST';
   const context='reservation:'+tripId+':'+(id || 'new');
@@ -1046,9 +1133,13 @@ async function loadView(focus=false) {
       const data=await api(path);if(!current())return;
       state.trip=data.trip;setReminders(data.reminders);renderShell();
       if(['home','prep'].includes(route.screen)) {
+        if (route.taskId) filter='all';
         const names=route.screen==='home'?['tasks','members','reservations',...(state.placesEnabled?['places']:[])]:['tasks','members'];
         names.forEach(name=>state.resources[name]={status:'loading'});renderTrip();
         await Promise.all(names.map(name=>loadResource(name,id,identity)));
+        if (route.taskId && current()) requestAnimationFrame(()=>{
+          if (current()) document.getElementById('task-'+route.taskId)?.focus();
+        });
       } else if(route.screen==='schedule'&&state.itineraryEnabled) {
         const [plans,places]=await Promise.all([api(path+'/itinerary'),state.placesEnabled?api(path+'/places'):Promise.resolve({places:[]})]);
         if(!current())return;state.itinerary=plans;state.places=places.places;chooseInitialDay();
@@ -1868,7 +1959,7 @@ async function latest(form) {
     const item = data.place || data.task || data.trip || data.reservation || data.attachment;
     form.dataset.latestVersion = item.version;
     const box = form.querySelector('.conflict-box');
-    const details=data.place ? `${esc(placeCategories[item.category])}<br>주소: ${esc(item.address || '미입력')}<br>Google Place ID: ${esc(item.googlePlaceId||'연결 없음')}` : data.reservation ? Object.entries(item).filter(([key]) => ['type','bookingStatus','paymentStatus','provider','confirmationNumber','startLocal','startZone','endLocal','endZone','amount','currency'].includes(key)).map(([key,value]) => `${esc(({type:'종류',bookingStatus:'예약 상태',paymentStatus:'결제 상태',provider:'예약처',confirmationNumber:'예약번호',startLocal:'시작 현지 시각',startZone:'시작 타임존',endLocal:'종료 현지 시각',endZone:'종료 타임존',amount:'금액',currency:'통화'})[key])}: ${esc(({type:reservationTypes,bookingStatus:bookingNames,paymentStatus:paymentNames})[key]?.[value] || value || '미입력')}`).join('<br>') : data.attachment ? `${esc(item.mime)} · ${fileSize(item.size)}` : data.task ? `${statusNames[item.status]} · ${item.dueDate || '기한 없음'} · ${item.scope === 'private' ? '나만 보기' : '공동'}<br>담당: ${esc(state.members.find(member => member.id === item.assigneeId)?.displayName || '지정 안 함')}` : `${esc(item.destination)}<br>${esc(dateRange(item))}`;
+    const details=data.place ? `${esc(placeCategories[item.category])}<br>주소: ${esc(item.address || '미입력')}<br>Google Place ID: ${esc(item.googlePlaceId||'연결 없음')}` : data.reservation ? Object.entries(item).filter(([key]) => ['type','bookingStatus','paymentStatus','provider','confirmationNumber','startLocal','startZone','endLocal','endZone','cancelByLocal','cancelByZone','amount','currency'].includes(key)).map(([key,value]) => `${esc(({type:'종류',bookingStatus:'예약 상태',paymentStatus:'결제 상태',provider:'예약처',confirmationNumber:'예약번호',startLocal:'시작 현지 시각',startZone:'시작 타임존',endLocal:'종료 현지 시각',endZone:'종료 타임존',cancelByLocal:'취소 기한',cancelByZone:'취소 기준 시간대',amount:'금액',currency:'통화'})[key])}: ${esc(({type:reservationTypes,bookingStatus:bookingNames,paymentStatus:paymentNames})[key]?.[value] || value || '미입력')}`).join('<br>') : data.attachment ? `${esc(item.mime)} · ${fileSize(item.size)}` : data.task ? `${statusNames[item.status]} · ${item.dueDate || '기한 없음'} · ${item.scope === 'private' ? '나만 보기' : '공동'}<br>담당: ${esc(state.members.find(member => member.id === item.assigneeId)?.displayName || '지정 안 함')}` : `${esc(item.destination)}<br>${esc(dateRange(item))}`;
     box.innerHTML = `<h3>최신 저장 내용 · 버전 ${item.version}</h3><p>${esc(item.title || item.name)}<br>${details}</p><p>입력 칸은 바꾸지 않았어요. 최신 내용을 참고해 직접 수정한 뒤 저장하세요. 삭제를 원하면 최신 내용을 확인하고 삭제를 다시 선택하세요.</p>${button('adopt-version','이 버전 기준으로 내 입력 저장 준비','secondary')}`;
     form.querySelector('.form-error').textContent = '';
   } catch (error) { if (identity === identityId && form.isConnected) formError(form, error); }
@@ -1994,10 +2085,13 @@ document.addEventListener('submit', event => {
   if (['invite-form','accept-form'].includes(form.id)) void submitInvite(form);
 });
 document.addEventListener('change', event => {
-  if (event.target.id === 'reminder-lead' && state.user) {
-    reminderLead = Number(event.target.value);
+  if (['reminder-lead','deadline-days'].includes(event.target.id) && state.user) {
+    const deadline = event.target.id==='deadline-days';
+    const value = Number(event.target.value);
+    if (deadline) deadlineDays=value;
+    else reminderLead=value;
     renderReminders();
-    try { localStorage.setItem(reminderKey(),String(reminderLead)); }
+    try { localStorage.setItem(deadline ? deadlineKey() : reminderKey(),String(value)); }
     catch { toast('설정을 저장할 수 없어 이번 탭에만 적용했어요.'); }
     return;
   }

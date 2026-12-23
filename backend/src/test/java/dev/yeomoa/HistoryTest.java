@@ -256,7 +256,11 @@ class HistoryTest {
             db.update("INSERT INTO "+schema+".reservations(id,trip_id,title,type,booking_status,payment_status,created_at) VALUES('r','t','합성','stay','pending','unpaid',0)");config.target("11").load().migrate();
             db.update("INSERT INTO "+schema+".memberships(trip_id,user_id,role) VALUES('t','u','admin')");
             db.update("INSERT INTO "+schema+".trip_history(trip_id,occurred_at,event_code,reservation_id,field_groups) VALUES('t',0,'reservation.created','r','{}')");
+            config.target("12").load().migrate();
             config.target("latest").load().migrate();
+            assertEquals(1,db.queryForObject("SELECT count(*) FROM "+schema+".reservations WHERE cancel_by_local IS NULL AND cancel_by_zone IS NULL",Integer.class));
+            assertThrows(org.springframework.dao.DataIntegrityViolationException.class,()->
+                db.update("UPDATE "+schema+".reservations SET cancel_by_zone='Asia/Seoul'"));
             assertEquals(1L,db.queryForObject("SELECT read_through FROM "+schema+".memberships",Long.class));
             assertEquals(1,db.queryForObject("SELECT count(*) FROM "+schema+".trip_history",Integer.class));assertEquals(1L,db.queryForObject("SELECT version FROM "+schema+".reservations",Long.class));
             assertThrows(org.springframework.dao.DataIntegrityViolationException.class,()->db.update("INSERT INTO "+schema+".trip_history(trip_id,actor_id,occurred_at,event_code,reservation_id,field_groups) VALUES('other','u',0,'reservation.created','r','{}')"));

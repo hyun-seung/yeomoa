@@ -126,7 +126,7 @@ final class TripRoutes {
         if (collection == null) {
             var details=trips.get(trip,actor);
             details.put("unreadCount",history.unread(trip,actor));
-            return Map.of("trip",details, "reminders",reminders.upcoming(trip, Instant.now()));
+            return Map.of("trip",details, "reminders",reminders.upcoming(trip, actor, Instant.now()));
         }
         if (collection.equals("expenses") && id == null) return expenses.read(trip, actor);
         if (collection.equals("members") && id == null) return Map.of(

@@ -147,6 +147,9 @@ public class LegacyImport {
             Map<String,Object> actual=Sql.one(db,"SELECT * FROM "+table+" WHERE "+where,ids);
             if(table.equals("users") && actual!=null && !Long.valueOf(1).equals(actual.remove("account_version")))
                 throw new IOException("Imported account default diverged");
+            if(table.equals("reservations") && actual!=null &&
+               (actual.remove("cancel_by_local")!=null || actual.remove("cancel_by_zone")!=null))
+                throw new IOException("Imported cancellation default diverged");
             if(table.equals("memberships") && actual!=null) {
                 if(!Long.valueOf(0).equals(actual.remove("read_through")))throw new IOException("Imported read position diverged");
                 if(!Long.valueOf(0).equals(actual.remove("rejoin_after")))throw new IOException("Imported exit default diverged");

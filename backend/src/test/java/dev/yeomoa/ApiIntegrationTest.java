@@ -671,6 +671,72 @@ class ApiIntegrationTest {
     Map<String,Object> plan(long version,String day,String title) {return Input.map("version",version,"day",day,"title",title,"placeId",null,"localTime",null,"zone",null,"durationMinutes",null);}
     @SuppressWarnings("unchecked") List<Map<String,Object>> plans(Client c,String path) throws Exception {return (List<Map<String,Object>>)c.get(path).data().get("entries");}
     String planId(Client c,String path,int index) throws Exception {return (String)plans(c,path).get(index).get("id");}
+    @Test void cancellationDeadlineIsPairedUniqueVersionedAndPreservedForOlderClients() throws Exception {
+        var owner=actor(null,null);
+        String trip=trip(owner), path="/api/trips/"+trip+"/reservations";
+        var body=Input.map("type","stay","title","숙소","cancelByLocal","2027-11-07T01:30");
+        assertEquals(400,owner.write("POST",path,body).status());
+        body.put("cancelByZone","America/New_York");
+        assertEquals(400,owner.write("POST",path,body).status());
+        body.put("cancelByLocal","2027-03-14T02:30");
+        assertEquals(400,owner.write("POST",path,body).status());
+        body.put("cancelByLocal","2027-03-14T03:30");
+        String key=Sql.id();
+        var saved=owner.write("POST",path,body,key);
+        assertEquals(201,saved.status());
+        assertEquals(saved.data(),owner.write("POST",path,body,key).data());
+        String url=path+"/"+saved.id("reservation");
+        var older=Input.map("title","이름 변경","type","stay","version",1);
+        var updated=owner.write("PUT",url,older);
+        assertEquals(200,updated.status());
+        assertEquals("2027-03-14T03:30",updated.item("reservation").get("cancelByLocal"));
+        assertEquals(409,owner.write("PUT",url,older).status());
+        var clear=Input.map("title","이름 변경","type","stay","version",2,"cancelByLocal",null);
+        assertEquals(400,owner.write("PUT",url,clear).status());
+        clear.put("cancelByZone",null);
+        assertEquals(403,actor("viewer",trip).write("PUT",url,clear).status());
+        var cleared=owner.write("PUT",url,clear);
+        assertEquals(200,cleared.status());
+        assertNull(cleared.item("reservation").get("cancelByLocal"));
+        assertNull(cleared.item("reservation").get("cancelByZone"));
+        assertEquals(3,db.queryForObject("SELECT count(*) FROM trip_history WHERE reservation_id=?",Integer.class,saved.id("reservation")));
+    }
+
+    @Test void deadlineCandidatesRespectTaskPrivacyStatusAndExactCancellationWindow() throws Exception {
+        var owner=actor(null,null);
+        String tr=trip(owner), base="/api/trips/"+tr;
+        var viewer=actor("viewer",tr);
+        String day=java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString();
+        for(String status:List.of("todo","progress","done","na")) {
+            assertEquals(201,owner.write("POST",base+"/tasks",Map.of("name",status,"status",status,"dueDate",day)).status());
+        }
+        var personal=owner.write("POST",base+"/tasks",Map.of("name","혼자만","scope","private","dueDate",day));
+        assertEquals(201,personal.status());
+        var open=owner.get(base);
+        assertEquals(3,((List<?>)open.item("reminders").get("taskDeadlines")).size());
+        var shared=viewer.get(base);
+        assertEquals(2,((List<?>)shared.item("reminders").get("taskDeadlines")).size());
+        assertFalse(shared.data().toString().contains("혼자만"));
+        assertFalse(shared.data().toString().contains(personal.id("task")));
+        assertEquals(200,owner.write("DELETE",base+"/tasks/"+personal.id("task"),Map.of("version",1)).status());
+        assertEquals(2,((List<?>)owner.get(base).item("reminders").get("taskDeadlines")).size());
+        var reminders=new ScheduleReminders(db);
+        var now=java.time.Instant.parse("2027-01-21T15:30:00Z");
+        var body=Input.map("type","stay","title","숙소","cancelByLocal","2027-01-25T00:30","cancelByZone","Asia/Seoul");
+        var saved=owner.write("POST",base+"/reservations",body);
+        assertEquals(201,saved.status());
+        var active=reminders.upcoming(tr,viewer.id,now);
+        assertEquals(List.of(),active.get("items"));
+        var deadline=(Map<?,?>)((List<?>)active.get("cancelDeadlines")).getFirst();
+        assertEquals(now.plusSeconds(72*3600).toEpochMilli(),deadline.get("at"));
+        assertEquals(List.of(),reminders.upcoming(tr,viewer.id,now.minusMillis(1)).get("cancelDeadlines"));
+        assertEquals(List.of(),reminders.upcoming(tr,viewer.id,now.plusSeconds(72*3600)).get("cancelDeadlines"));
+        body.put("bookingStatus","cancelled");
+        body.put("version",1);
+        assertEquals(200,owner.write("PUT",base+"/reservations/"+saved.id("reservation"),body).status());
+        assertEquals(List.of(),reminders.upcoming(tr,viewer.id,now).get("cancelDeadlines"));
+    }
+
     @Test void remindersUseOnlyUniqueInstantsAndRespectTheWindowAcrossTimeZones() throws Exception {
         assertNull(ScheduleReminders.resolve("2027-11-07T01:30","America/New_York"));
         assertNull(ScheduleReminders.resolve("2027-03-14T02:30","America/New_York"));
@@ -687,17 +753,17 @@ class ApiIntegrationTest {
         entry.putAll(Map.of("localTime","23:45","zone","Asia/Seoul"));
         assertEquals(201,owner.write("POST",base+"/itinerary",entry).status());
         assertEquals(201,owner.write("POST",base+"/itinerary",plan(2,"2027-01-21","시간 미정")).status());
-        var rows=(List<?>)reminders.upcoming(tr,now).get("items");
+        var rows=(List<?>)reminders.upcoming(tr,owner.id,now).get("items");
         assertEquals(3,rows.size());
         assertEquals("공항 이동",((Map<?,?>)rows.get(0)).get("title"));
         assertEquals("start",((Map<?,?>)rows.get(1)).get("edge"));
         assertEquals("end",((Map<?,?>)rows.get(2)).get("edge"));
-        assertEquals(2,((List<?>)reminders.upcoming(tr,now.minusSeconds(1)).get("items")).size());
-        assertEquals(1,((List<?>)reminders.upcoming(tr,now.plusSeconds(45*60)).get("items")).size());
+        assertEquals(2,((List<?>)reminders.upcoming(tr,owner.id,now.minusSeconds(1)).get("items")).size());
+        assertEquals(1,((List<?>)reminders.upcoming(tr,owner.id,now.plusSeconds(45*60)).get("items")).size());
         db.update("UPDATE reservations SET booking_status='cancelled' WHERE trip_id=?",tr);
-        assertEquals(1,((List<?>)reminders.upcoming(tr,now).get("items")).size());
+        assertEquals(1,((List<?>)reminders.upcoming(tr,owner.id,now).get("items")).size());
         assertEquals(200,owner.write("DELETE",base+"/itinerary/"+planId(owner,base+"/itinerary",0),Map.of("version",3)).status());
-        assertEquals(List.of(),reminders.upcoming(tr,now).get("items"));
+        assertEquals(List.of(),reminders.upcoming(tr,owner.id,now).get("items"));
     }
 
     @Test void tripRemindersAreMemberOnlyAndDoNotIncludePrivateBookingFieldsOrMarkHistoryRead() throws Exception {
