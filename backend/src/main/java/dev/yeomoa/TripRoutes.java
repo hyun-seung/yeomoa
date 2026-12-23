@@ -14,7 +14,7 @@ import org.springframework.stereotype.Component;
 @Component
 final class TripRoutes {
     private static final Pattern TRIP = Pattern.compile(
-        "/api/trips/([a-zA-Z0-9-]+)(?:/(tasks|members|invitations|expenses|settlements|archive|copy|admin-transfer|leave|remove-member)(?:/([a-zA-Z0-9-]+))?)?");
+        "/api/trips/([a-zA-Z0-9-]+)(?:/(tasks|task-templates|members|invitations|expenses|settlements|archive|copy|admin-transfer|leave|remove-member)(?:/([a-zA-Z0-9-]+))?)?");
     private static final Pattern HISTORY = Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/history");
 
     private static final Pattern HISTORY_READ = Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/history/read");
@@ -190,6 +190,11 @@ final class TripRoutes {
                     () -> expenses.write(trip, actor, collection, method, id, raw));
             }
             throw DomainFailure.notFound();
+        }
+        if ("task-templates".equals(collection) && id == null && method.equals("POST")) {
+            return mutations.mutate(session, key, method, path, raw,
+                () -> trips.member(trip, actor, "write", true),
+                () -> tasks.applyTemplate(trip, actor, raw));
         }
         if (collection == null && method.equals("PUT")) {
             return mutations.mutate(session, key, method, path, raw,

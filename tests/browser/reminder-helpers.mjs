@@ -132,6 +132,7 @@ async function exerciseDeadlines({page,context,baseURL,info,owner,ownerApi,base,
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await panel.getByText('승차권 확인',{exact:true}).click();
   await expect(page.locator('li.task:focus')).toContainText('승차권 확인');
+  await expect(page.locator('[data-action=task-templates]')).toHaveCount(0);
   await choice.selectOption('0');
   await expect(panel).toBeHidden();
   const overdue=page.locator('li.task').filter({hasText:'지난 준비'}).locator('time[datetime="2020-01-02"]');

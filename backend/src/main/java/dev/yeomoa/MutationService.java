@@ -70,7 +70,7 @@ public class MutationService {
             case "profile" -> { if (!actor.equals(id)) throw DomainFailure.notFound(); }
             case "trip-deletion", "trip-exit" -> { /* Actor-scoped receipts return only a completion flag. */ }
             case "history-read", "archive", "atlas", "admin-transfer" -> trips.member(id,actor,"read",true);
-            case "itinerary", "expenses" -> trips.member(id,actor,"write",true);
+            case "itinerary", "expenses", "task-template" -> trips.member(id,actor,"write",true);
             case "place" -> {
                 Map<String,Object> row=Sql.one(db,"SELECT trip_id,deleted FROM places WHERE id=?",id);
                 if(row==null)throw DomainFailure.notFound();

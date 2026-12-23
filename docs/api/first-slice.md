@@ -1,5 +1,14 @@
 # 첫 기능의 실제 데이터·API 계약
 
+## 준비 템플릿
+
+로컬 Spring은 기존 V13 준비 테이블을 사용한다. 준비 목록의 `templates`는 유형별 `id`, `title`, `items`를 담는다. 각 항목에는 이름 `name`과 출발일에서 뺄 달력 일수 `daysBefore`가 있다. 이 필드가 없는 이전 서버에서는 기존 수동 추가만 제공한다.
+
+- 관리자와 편집자는 `POST /api/trips/:tripId/task-templates`로 선택한 항목을 추가한다. 본문은 `template`(domestic·abroad·business), `names`(해당 유형의 중복 없는 이름 한 개 이상), `scope`(shared·private), 선택 `startDate`를 받는다. 알 수 없는 항목이나 빈 선택이면 전체 요청이 실패한다.
+- 기본은 공동, 기한 없음이다. 마감일을 선택하면 화면에서 확인한 출발일을 YYYY-MM-DD로 보낸다. 저장 시점의 출발일이 다르면 409 `DEPARTURE_CHANGED`로 중단한다. 생성 후에는 일반 준비 항목으로 편집하고, 나중에 출발일을 바꿔도 이미 넣은 기한은 자동 이동하지 않는다.
+- 한 트랜잭션에서 여행별 템플릿 요청을 순차 처리한다. 이름이 정확히 같은 미삭제 항목은 완료·해당 없음도 건너뛴다. 공동은 공동끼리, 나만 보기는 같은 작성자의 비공개 항목끼리만 비교한다. 기존 상태·담당자·기한은 유지하고 새 항목은 담당자가 없는 할 일로 만든다.
+- 결과는 200 `{created, skipped}` 건수다. 응답을 받지 못하면 같은 요청과 `Idempotency-Key`로 재시도한다. 재시도 때에도 현재 편집 권한을 확인한다. 이전에 생성한 항목을 삭제한 뒤 다시 추가하려면 새 요청 키를 사용한다.
+
 ## 준비 마감 알림
 
 로컬 Spring V13의 여행 상세 조회는 `reminders.taskDeadlines`에 현재 참여자가 볼 수 있는 미완료 준비 항목의 `id`, `name`, `dueDate`, `scope`를 담는다. 공동 항목은 담당자 지정과 관계없이 동행에게 보인다. 나만 보기 항목은 작성자에게만 보인다. 기한 미정, 완료, 해당 없음, 삭제 항목은 제외한다.
@@ -81,7 +90,8 @@ V5는 V1–V4를 수정하지 않고 `invitations`에 opaque `id`, `version` 기
 | POST `/api/trips` | 여행 입력 | 201 `{trip}`·생성자를 관리자에 등록 |
 | GET `/api/trips/:tripId` | 없음 | 200 `{trip}`·현재 역할 포함 |
 | PUT `/api/trips/:tripId` | 여행 전체 입력·`version` | 200 `{trip}`·버전 증가 |
-| GET `/api/trips/:tripId/tasks` | 없음 | 200 `{tasks, completion}`·현재 사용자에게 보이는 항목만 |
+| GET `/api/trips/:tripId/tasks` | 없음 | 200 `{tasks, completion}`·현재 사용자에게 보이는 항목만, 로컬 Spring은 `templates` 포함 |
+| POST `/api/trips/:tripId/task-templates` | 템플릿 선택 입력 | 200 `{created, skipped}`·로컬 Spring |
 | POST `/api/trips/:tripId/tasks` | 준비 입력 | 201 `{task}`·서버가 작성자 결정 |
 | GET `/api/trips/:tripId/tasks/:taskId` | 없음 | 200 `{task}` |
 | PUT `/api/trips/:tripId/tasks/:taskId` | 준비 전체 입력·`version` | 200 `{task}`·버전 증가 |

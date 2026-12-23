@@ -631,12 +631,13 @@ function renderTrip() {
   const ready=state.resources.tasks?.status==='ready';
   const readOnly=!canWrite()?'<p class="notice">열람 권한으로 보고 있어요. 여행과 공동 정보는 변경할 수 없어요.</p>':'';
   const taskList=resourceMessage('tasks','준비')+(ready?(tasks.length?`<ul class="tasks">${tasks.map(t=>taskRow(t,true)).join('')}</ul>`:empty(state.tasks.length?'이 상태의 항목은 없어요.':'준비할 일을 추가해 보세요.','담당자를 정하지 않아도 추가할 수 있어요.')):'');
+  const templates=ready && canWrite() && state.resources.tasks.templates?.length ? button('task-templates',icon('prep')+'템플릿','secondary') : '';
   if(prep) {
-    content.innerHTML=heading('', '출발 전 할 일','필요한 것만 적고, 끝낸 일은 체크하세요.',canWrite()?button('add-task',icon('plus')+'할 일 추가'):'')+readOnly+deadlineSettings()+`<section class="panel focus">${ready?progressBlock():''}<div class="prep-toolbar"><div class="filter-row" aria-label="준비 상태 필터">${[['all','전체'],...Object.entries(statusNames)].map(([value,label])=>`<button class="chip" type="button" data-action="filter" data-value="${value}" aria-pressed="${filter===value}">${label}</button>`).join('')}</div><button class="secondary" type="button" data-action="owners" aria-pressed="${showOwners}">${icon('people')}담당 ${showOwners?'숨기기':'보기'}</button></div>${resourceMessage('members','동행')}${taskList}<p class="hint">내가 볼 수 있는 항목 기준 · ‘해당 없음’은 준비율에서 제외해요. 나만 보기 항목은 작성자만 볼 수 있어요.</p></section>`;
+    content.innerHTML=heading('', '출발 전 할 일','필요한 것만 적고, 끝낸 일은 체크하세요.',canWrite()?`<div class="prep-actions">${templates}${button('add-task',icon('plus')+'할 일 추가')}</div>`:'')+readOnly+deadlineSettings()+`<section class="panel focus">${ready?progressBlock():''}<div class="prep-toolbar"><div class="filter-row" aria-label="준비 상태 필터">${[['all','전체'],...Object.entries(statusNames)].map(([value,label])=>`<button class="chip" type="button" data-action="filter" data-value="${value}" aria-pressed="${filter===value}">${label}</button>`).join('')}</div><button class="secondary" type="button" data-action="owners" aria-pressed="${showOwners}">${icon('people')}담당 ${showOwners?'숨기기':'보기'}</button></div>${resourceMessage('members','동행')}${taskList}<p class="hint">내가 볼 수 있는 항목 기준 · ‘해당 없음’은 준비율에서 제외해요. 나만 보기 항목은 작성자만 볼 수 있어요.</p></section>`;
     return;
   }
   const bookings=upcomingReservations(state.reservations, globalThis.YeomoaMaps?.uniqueInstant), bookingsReady=state.resources.reservations?.status==='ready';
-  content.innerHTML=readOnly+ticket()+tripTools()+`<div class="columns"><section class="panel">${section('prep','출발 전 할 일')}${ready?progressBlock():''}${taskList}${canWrite()?button('add-task',icon('plus')+'할 일 추가','add'):`<a class="add" href="${tripHref('prep')}">준비 전체 보기 ${icon('right')}</a>`}</section><section class="panel">${section('bookings','다가오는 예약')}<div class="bookings">${resourceMessage('reservations','예약')}${bookingsReady?(bookings.length?bookings.map(bookingRow).join(''):empty('다가오는 예약이 없어요.','예약의 현지 날짜와 취소 상태를 기준으로 보여드려요.')):''}</div>${state.itineraryEnabled?`<a class="add" href="${tripHref('schedule')}" data-first-day="true">${icon('schedule')}첫날 일정 보기 ${icon('right')}</a>`:`<a class="add" href="${tripHref('bookings')}">예약 전체 보기 ${icon('right')}</a>`}</section></div>`+(state.placesEnabled?`<section class="saved">${section('map','저장한 장소',state.resources.places?.status==='ready'?state.places.length:'')}${resourceMessage('places','장소')}${state.resources.places?.status==='ready'?(state.places.length?`<div class="gallery">${state.places.slice(0,4).map(homePlace).join('')}</div>`:empty('첫 장소를 모아 보세요.','이름만 적어도 저장할 수 있어요.',`<a class="text-link" href="${tripHref('map')}">장소 열기 ${icon('right')}</a>`)):''}</section>`:'');
+  content.innerHTML=readOnly+ticket()+tripTools()+`<div class="columns"><section class="panel">${section('prep','출발 전 할 일')}${ready?progressBlock():''}${taskList}${canWrite()?button('add-task',icon('plus')+'할 일 추가','add')+(!state.tasks.length&&templates?`<div class="prep-start">${templates}</div>`:''):`<a class="add" href="${tripHref('prep')}">준비 전체 보기 ${icon('right')}</a>`}</section><section class="panel">${section('bookings','다가오는 예약')}<div class="bookings">${resourceMessage('reservations','예약')}${bookingsReady?(bookings.length?bookings.map(bookingRow).join(''):empty('다가오는 예약이 없어요.','예약의 현지 날짜와 취소 상태를 기준으로 보여드려요.')):''}</div>${state.itineraryEnabled?`<a class="add" href="${tripHref('schedule')}" data-first-day="true">${icon('schedule')}첫날 일정 보기 ${icon('right')}</a>`:`<a class="add" href="${tripHref('bookings')}">예약 전체 보기 ${icon('right')}</a>`}</section></div>`+(state.placesEnabled?`<section class="saved">${section('map','저장한 장소',state.resources.places?.status==='ready'?state.places.length:'')}${resourceMessage('places','장소')}${state.resources.places?.status==='ready'?(state.places.length?`<div class="gallery">${state.places.slice(0,4).map(homePlace).join('')}</div>`:empty('첫 장소를 모아 보세요.','이름만 적어도 저장할 수 있어요.',`<a class="text-link" href="${tripHref('map')}">장소 열기 ${icon('right')}</a>`)):''}</section>`:'');
 }
 
 function renderPlaces() {
@@ -1106,6 +1107,7 @@ async function loadResource(name,view=loadId,identity=identityId) {
     state[name]=data[name];
     if(name==='tasks')state.completion=data.completion;
     state.resources[name]={status:'ready'};
+    if(name==='tasks')state.resources.tasks.templates=data.templates;
   } catch(error) {
     if(view!==loadId||identity!==identityId||state.trip?.id!==tripId)return;
     if(error.code==='AUTH_EXPIRED'){expired(error);return;}
@@ -1208,6 +1210,106 @@ const formEnd = (submitLabel, extra='') => `<p class="form-error" role="alert"><
 function showTripForm(editing = false) {
   const trip = editing ? state.trip : null;
   showDialog(editing ? '여행 정보 수정' : '다음 여행을 시작해요.', `<p>이름과 목적지만 정하면 돼요. 날짜는 나중에 넣어도 괜찮아요.</p><form id="trip-form" data-trip-id="${trip?.id || ''}" data-version="${trip?.version || ''}"><div class="form-fields"><label>여행 이름<input name="name" required maxlength="60" value="${esc(trip?.name)}" autocomplete="off"></label><label>국가·도시<input name="destination" required maxlength="60" value="${esc(trip?.destination)}" autocomplete="off"></label><label class="check-label"><input type="checkbox" name="undecided" ${!trip?.startDate ? 'checked' : ''}>날짜는 아직 미정이에요</label><div class="date-fields" ${!trip?.startDate ? 'hidden' : ''}><label>시작일<input type="date" name="startDate" value="${trip?.startDate || ''}" ${!trip?.startDate ? 'disabled' : 'required'}></label><label>종료일<input type="date" name="endDate" value="${trip?.endDate || ''}" ${!trip?.startDate ? 'disabled' : 'required'}></label></div></div>${formEnd(editing ? '수정 저장' : '여행 만들기')}</form>`);
+}
+
+function syncTemplateSubmit(form) {
+  const count=form.querySelectorAll('[name=item]:checked').length;
+  const total=form.querySelectorAll('[name=item]:not([data-existing])').length;
+  const submit=form.querySelector('[type=submit]');
+  submit.disabled=!count || !canWrite() || form.dataset.busy==='true' || form.dataset.stale==='true';
+  submit.textContent=count ? count+'개 추가하기' : '항목을 선택해 주세요';
+  form.querySelector('output').textContent=total ? count+' / '+total+'개 선택' : '모두 추가된 항목이에요';
+  const toggle=form.querySelector('.template-toggle');
+  toggle.hidden=!total;
+  toggle.textContent=count===total?'전체 해제':'전체 선택';
+}
+
+function showTaskTemplates() {
+  const catalog=state.resources.tasks?.templates;
+  if (!canWrite() || !catalog?.length) return;
+  const {id,startDate}=state.trip;
+  const canDate=startDate && shiftDay(startDate,-Math.max(...catalog.flatMap(t=>t.items.map(item=>item.daysBefore))));
+  showDialog('준비 템플릿',`<p>필요한 일만 고르세요. 이미 있는 항목은 건너뛰어요.</p>
+    <form id="template-form" data-trip-id="${id}">
+      <div class="template-types" role="radiogroup" aria-label="여행 유형">
+        ${catalog.map((t,i)=>`<label><input type="radio" name="preset" value="${esc(t.id)}" ${i?'':'checked'}>${esc(t.title)}</label>`).join('')}
+      </div>
+      <label class="template-scope">공유 범위<select name="scope"><option value="shared">동행과 함께</option><option value="private">나만 보기</option></select></label>
+      <label class="template-date"><input type="checkbox" name="dates" ${canDate?'':'disabled'}>
+        ${canDate?'출발일 기준 마감일 넣기':'출발일 기준 마감일을 사용할 수 없어요'}</label>
+      <small>${canDate?'출발 '+prettyDate(startDate,true)+' · 추가한 마감일은 출발일을 바꿔도 유지돼요.':'여행 날짜를 정한 뒤 마감일을 넣을 수 있어요.'}</small>
+      <div class="template-tools"><output aria-live="polite"></output><button class="template-toggle" type="button"></button></div>
+      <div class="template-list"></div>
+      <div class="template-footer"><p role="alert" class="form-error"></p><button type="submit" class="primary"></button></div>
+    </form>`);
+  const form=dialog.querySelector('#template-form');
+  const list=form.querySelector('.template-list');
+  const {preset,scope,dates}=form.elements;
+  const excluded=new Set();
+  function preview() {
+    const existing=new Set(state.tasks.filter(t=>t.scope===scope.value).map(t=>t.name));
+    const template=catalog.find(t=>t.id===preset.value);
+    list.innerHTML=template.items.map(({name,daysBefore})=>{
+      const skip=existing.has(name);
+      const due=dates.checked ? shiftDay(startDate,-daysBefore) : null;
+      return `<label><input type="checkbox" name="item" value="${esc(name)}" ${skip?'disabled data-existing':excluded.has(name)?'':'checked'}>
+        <span>${esc(name)}</span>${skip?'<small>이미 있음</small>':due?`<time datetime="${due}">${due.slice(5).replace('-','.')}</time>`:''}</label>`;
+    }).join('');
+    list.scrollTop=0;
+    syncTemplateSubmit(form);
+  }
+  function choose(input) {
+    if (input.checked) excluded.delete(input.value);
+    else excluded.add(input.value);
+  }
+  form.addEventListener('change',({target})=>{
+    if(target.name==='item') {choose(target);syncTemplateSubmit(form);}
+    else preview();
+  });
+  form.querySelector('.template-toggle').onclick=()=>{
+    const select=!!list.querySelector('input:enabled:not(:checked)');
+    list.querySelectorAll('input:enabled').forEach(input=>{input.checked=select;choose(input);});
+    syncTemplateSubmit(form);
+  };
+  form.onsubmit=event=>{
+    event.preventDefault();
+    if (form.querySelector('[type=submit]').disabled || state.trip?.id!==id || !canWrite()) return;
+    void saveTemplate(form,{template:preset.value,scope:scope.value,startDate:dates.checked?startDate:null,
+      names:new FormData(form).getAll('item')});
+  };
+  preview();
+}
+
+async function saveTemplate(form,body) {
+  const id=form.dataset.tripId, identity=identityId;
+  const path=`/api/trips/${id}/task-templates`, context='templates:'+id;
+  const current=()=>form.isConnected && dialog.open && identity===identityId && state.trip?.id===id;
+  const errorBox=form.querySelector('.form-error');
+  const key=intentKey(context,path,'POST',body);
+  errorBox.textContent='';
+  setBusy(form,true);
+  try {
+    const {created,skipped}=await api(path,{method:'POST',key,body});
+    if (!current()) return;
+    intents.delete(context);
+    setBusy(form,false);
+    closeDialog();
+    filter='all';
+    toast(`준비 항목 ${created}개를 추가했어요.`+(skipped?` 이미 있는 ${skipped}개는 건너뛰었어요.`:''));
+    if (currentRoute().screen==='home') location.hash='trip/'+id+'/prep';
+    else await loadView(true);
+  } catch(error) {
+    if (!current() || expired(error)) return;
+    if (error.code==='DEPARTURE_CHANGED') {
+      form.dataset.stale='true';
+      errorBox.textContent=error.message+' ';
+      const reload=document.createElement('button');
+      reload.type='button';reload.textContent='여행 새로고침';reload.className='secondary';
+      reload.onclick=()=>{closeDialog();void loadView(true);};
+      errorBox.append(reload);
+    } else errorBox.textContent=error.message;
+    setBusy(form,false);
+  }
 }
 
 function showTaskForm(taskId, nextStatus) {
@@ -1879,6 +1981,7 @@ async function revokeInvitation(context,item,row) {
 }
 
 function syncRoleForm(form) {
+  if(form.id==='template-form')return syncTemplateSubmit(form);
   if(!form.dataset.tripId || form.dataset.tripId!==state.trip?.id || !['trip-form','task-form','reservation-form','place-form','itinerary-form','file-delete-form'].includes(form.id))return;
   form.querySelectorAll('button[type="submit"]').forEach(control=>{
     if(!canWrite()) {control.dataset.roleBlocked='true';control.disabled=true;}
@@ -2187,6 +2290,7 @@ document.addEventListener('click', async event => {
   if (action === 'auth-switch') { authMode = authMode === 'login' ? 'register' : 'login'; authNotice = ''; renderAuth(); content.querySelector('input')?.focus(); }
   if (action === 'create-trip') showTripForm();
   if (action === 'edit-trip' && canWrite()) showTripForm(true);
+  if (action === 'task-templates') showTaskTemplates();
   if (action === 'add-task' && canWrite()) showTaskForm();
   if (action === 'edit-task' && canWrite()) showTaskForm(target.dataset.id);
   if (action === 'toggle-task' && canWrite()) {

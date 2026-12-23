@@ -38,6 +38,8 @@ test('계정 관리, 여행 생성·복제·보관·삭제, 준비와 예약·�
   await page.reload();
   await expect(page.getByText('충전기 챙기기', { exact: true })).toBeVisible();
 
+  await exerciseTemplates(page,info,action,save);
+
   await tab('bookings');
   await action('add-reservation');
   await fill('title', '바닷가 숙소');
@@ -145,3 +147,60 @@ test('계정 관리, 여행 생성·복제·보관·삭제, 준비와 예약·�
   }
   expect(errors).toEqual([]);
 });
+
+async function exerciseTemplates(page,info,action,save) {
+  const before=page.viewportSize();
+  if (info.project.name==='mobile') await page.setViewportSize({width:320,height:700});
+  await action('task-templates');
+  const form=page.locator('#template-form');
+  const charger=form.locator('[value="충전기 챙기기"]');
+  await expect(charger).toBeDisabled();
+  await form.locator('[name=scope]').selectOption('private');
+  await expect(charger).toBeEnabled();
+  await form.locator('[name=scope]').selectOption('shared');
+  await form.getByText('출장',{exact:true}).click();
+  await expect(form.getByText('출장 승인 받기')).toBeVisible();
+  await form.getByText('해외여행',{exact:true}).click();
+  await expect(form.getByText('여권 챙기기')).toBeVisible();
+  await form.getByText('국내여행',{exact:true}).click();
+  await form.locator('[name=dates]').check();
+  const dialog=page.locator('dialog[open]');
+  expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  if(process.env.TEMPLATE_ARTIFACTS) await page.screenshot({
+    path:process.env.TEMPLATE_ARTIFACTS+'/'+info.project.name+'.png',animations:'disabled'
+  });
+  const last=form.locator('[name=item]').last();
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport({ratio:1});
+  expect(await last.evaluate(el=>el.getBoundingClientRect().bottom<=el.form.querySelector('[type=submit]').getBoundingClientRect().top)).toBe(true);
+  await last.uncheck();
+  await form.getByText('전체 선택').click();
+  await form.getByText('전체 해제').click();
+  await expect(form.locator('[type=submit]')).toBeDisabled();
+  await form.locator('[value="숙소 예약하기"]').check();
+  await expect(form.locator('[type=submit]')).toHaveText('1개 추가하기');
+  const keys=[];
+  await page.route('**/task-templates',async route=>{
+    keys.push(route.request().headers()['idempotency-key']);
+    if (keys.length===1) {
+      const response=await route.fetch();
+      expect(response.status()).toBe(200);
+      return route.abort();
+    }
+    return route.continue();
+  });
+  await save();
+  await expect(form.locator('.form-error')).toContainText('같은 입력');
+  await save();
+  await expect(dialog).toHaveCount(0);
+  expect(keys[0]).toBeTruthy();
+  expect(keys).toEqual([keys[0],keys[0]]);
+  await page.reload();
+  await expect(page.locator('li.task')).toHaveCount(2);
+  await expect(page.locator('li.task').filter({hasText:'숙소 예약하기'}).locator('time')).toHaveAttribute('datetime','2030-09-21');
+  await action('task-templates');
+  await expect(form.locator('[value="숙소 예약하기"]')).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await page.setViewportSize(before);
+}

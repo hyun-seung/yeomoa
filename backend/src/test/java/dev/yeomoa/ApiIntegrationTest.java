@@ -702,6 +702,72 @@ class ApiIntegrationTest {
         assertEquals(3,db.queryForObject("SELECT count(*) FROM trip_history WHERE reservation_id=?",Integer.class,saved.id("reservation")));
     }
 
+    @Test void templatePreservesTasksAndChecksPrivateScopeEvenOnReplay() throws Exception {
+        Client owner=actor(null,null);
+        String tr=trip(owner),base="/api/trips/"+tr,path=base+"/task-templates";
+        Client editor=actor("editor",tr),viewer=actor("viewer",tr),outsider=actor(null,null);
+        var catalog=rows(owner.get(base+"/tasks").data(),"templates");
+        assertEquals(List.of("domestic","abroad","business"),catalog.stream().map(t->t.get("id")).toList());
+        var body=Input.map("template","domestic","names",List.of("충전기 챙기기","숙소 예약하기"),"scope","shared");
+        assertEquals(403,viewer.write("POST",path,body).status());
+        assertEquals(404,outsider.write("POST",path,body).status());
+        var manual=owner.write("POST",base+"/tasks",Input.map("name","충전기 챙기기","status","done","assigneeId",owner.id));
+        var saved=editor.write("POST",path,body);
+        assertEquals(200,saved.status(),saved.data().toString());
+        assertEquals(Map.of("created",1,"skipped",1),saved.data());
+        assertEquals(manual.data(),owner.get(base+"/tasks/"+manual.id("task")).data());
+        var personal=with(body,"scope","private","template","business");
+        String key=Sql.id();
+        var result=editor.write("POST",path,personal,key);
+        assertEquals(Map.of("created",2,"skipped",0),result.data());
+        assertEquals(result.data(),editor.write("POST",path,personal,key).data());
+        assertEquals(409,editor.write("POST",path,body,key).status());
+        assertEquals(2,rows(owner.get(base+"/tasks").data(),"tasks").size());
+        assertEquals(result.data(),owner.write("POST",path,personal).data());
+        var visible=rows(editor.get(base+"/tasks").data(),"tasks");
+        assertEquals(4,visible.size());
+        assertTrue(visible.stream().allMatch(t->t.get("dueDate")==null));
+        db.update("UPDATE memberships SET role='viewer' WHERE trip_id=? AND user_id=?",tr,editor.id);
+        assertEquals(403,editor.write("POST",path,personal,key).status());
+    }
+
+    @Test void templateValidatesWholeSelectionAndGuardsDeparture() throws Exception {
+        Client owner=actor(null,null);
+        String tr=trip(owner),base="/api/trips/"+tr,path=base+"/task-templates";
+        String item="충전기 챙기기";
+        var body=Input.map("template","abroad","names",List.of(item),"scope","shared","startDate","2028-03-01");
+        assertEquals(409,owner.write("POST",path,body).status());
+        assertEquals(200,owner.write("PUT",base,with(tripBody,"startDate","2028-03-01","endDate","2028-03-02","version",1)).status());
+        assertEquals(409,owner.write("POST",path,with(body,"startDate","2028-03-02")).status());
+        for (var invalid:List.of(with(body,"names",List.of()),with(body,"names",List.of(item,item)),
+                with(body,"names",List.of(item,"출장 승인 받기")),with(body,"template","unknown"),
+                with(body,"scope","other"),with(body,"assigneeId",owner.id))) {
+            assertEquals(400,owner.write("POST",path,invalid).status());
+        }
+        assertTrue(rows(owner.get(base+"/tasks").data(),"tasks").isEmpty());
+        assertEquals(200,owner.write("POST",path,body).status());
+        var generated=rows(owner.get(base+"/tasks").data(),"tasks").getFirst();
+        assertEquals("2028-02-29",generated.get("dueDate"));
+        assertNull(generated.get("assigneeId"));
+        assertEquals("todo",generated.get("status"));
+        assertEquals(200,owner.write("DELETE",base+"/tasks/"+generated.get("id"),Map.of("version",1)).status());
+        assertEquals(Map.of("created",1,"skipped",0),owner.write("POST",path,body).data());
+    }
+
+    @Test void overlappingTemplateSubmissionsSerializeAcrossTravelers() throws Exception {
+        Client owner=actor(null,null);
+        String tr=trip(owner),path="/api/trips/"+tr+"/task-templates";
+        Client editor=actor("editor",tr);
+        var body=Input.map("template","domestic","names",List.of("숙소 예약하기","충전기 챙기기"),"scope","shared");
+        try(var pool=Executors.newFixedThreadPool(2)) {
+            var a=pool.submit(()->owner.write("POST",path,body));
+            var b=pool.submit(()->editor.write("POST",path,with(body,"template","business")));
+            assertEquals(Set.of(Map.of("created",2,"skipped",0),Map.of("created",0,"skipped",2)),
+                Set.of(a.get().data(),b.get().data()));
+        }
+        assertEquals(2,db.queryForObject("SELECT count(*) FROM tasks WHERE trip_id=?",Integer.class,tr));
+    }
+
     @Test void deadlineCandidatesRespectTaskPrivacyStatusAndExactCancellationWindow() throws Exception {
         var owner=actor(null,null);
         String tr=trip(owner), base="/api/trips/"+tr;

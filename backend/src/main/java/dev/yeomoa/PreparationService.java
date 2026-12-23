@@ -30,7 +30,10 @@ public class PreparationService {
         trips.member(trip,actor,"read",true);
         List<Map<String,Object>> tasks=db.queryForList("SELECT * FROM tasks WHERE trip_id=? AND NOT deleted AND (scope='shared' OR creator_id=?) ORDER BY created_at,id COLLATE \"C\"",trip,actor).stream().map(this::visible).toList();
         long total=tasks.stream().filter(t->!t.get("status").equals("na")).count(),done=tasks.stream().filter(t->t.get("status").equals("done")).count();
-        return Input.map("tasks",tasks,"completion",Input.map("done",done,"total",total,"percent",total==0?0:Math.round(done*100.0/total)));
+        return Input.map("tasks",tasks,"templates",TaskTemplates.PREVIEWS,"completion",Input.map("done",done,"total",total,"percent",total==0?0:Math.round(done*100.0/total)));
+    }
+    MutationService.Reply applyTemplate(String trip, String actor, Object raw) {
+        return TaskTemplates.apply(db, trip, actor, raw);
     }
     void authorize(String trip,String id,String actor,TaskInput in) {
         trips.lockMembers(trip,actor,in==null?null:in.assignee(),"write");
