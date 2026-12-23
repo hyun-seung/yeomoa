@@ -2,6 +2,43 @@ import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 
+async function expectOrderNumbersToFit(sheet, media) {
+  const overflow = await sheet.locator('.order').evaluateAll(badges => badges
+    .filter(b => b.scrollHeight > b.clientHeight || b.scrollWidth > b.clientWidth ||
+      b.getBoundingClientRect().right > b.nextElementSibling.getBoundingClientRect().left)
+    .map(b => b.textContent));
+  expect(overflow, media).toEqual([]);
+}
+
+test('PDF 순번 칸은 일정이 100개 이상인 날짜에서만 넓어진다', async ({page, isMobile}) => {
+  // Keep the two-digit day between two three-digit days at the 300-entry trip limit.
+  const days = [['2030-04-03',100], ['2030-04-04',99], ['2030-04-05',101]];
+  const trip = {name:'봄 여행',destination:'교토',startDate:'2030-04-03',endDate:'2030-04-05'};
+  const entries = days.flatMap(([day, length]) => Array.from({length}, (_, i) => ({
+    day, title:'산책 '+(i+1), localTime:'10:00', zone:'Asia/Tokyo'
+  })));
+  await page.route('/api/trips/mixed-days/itinerary/export', route =>
+    route.fulfill({json:{trip,entries,reservations:[]}}));
+  if (isMobile) await page.setViewportSize({width:320,height:740});
+  await page.goto('/export.html#trip/mixed-days/schedule');
+  const sheet = page.locator('#sheet');
+  await expect(sheet.locator('.day li:last-child > .order')).toHaveText(['100','99','101']);
+
+  for (const media of ['screen','print']) {
+    await page.emulateMedia({media});
+    await expectOrderNumbersToFit(sheet, media);
+    // Measure the actual start of the time column, independent of CSS units and fonts.
+    const columns = await sheet.locator('.day').evaluateAll(days => days.map(day => {
+      const offsets = Array.from(day.querySelectorAll('.order + .stamp'), stamp =>
+        stamp.getBoundingClientRect().left - stamp.parentElement.getBoundingClientRect().left);
+      return [...new Set(offsets)];
+    }));
+    expect(columns.map(c => c.length), media).toEqual([1, 1, 1]);
+    expect(columns[0][0], media).toBeGreaterThan(columns[1][0]);
+    expect(columns[2], media).toEqual(columns[0]);
+  }
+});
+
 test('일정·예약 PDF 미리보기와 출력 직전 변경·권한 확인', async ({page,context,baseURL}, info) => {
   test.setTimeout(60000);
   const api = context.request;
@@ -137,11 +174,7 @@ test('일정·예약 PDF 미리보기와 출력 직전 변경·권한 확인', a
   if (info.project.name === 'mobile') await page.setViewportSize({width:320,height:740});
   for (const media of ['screen','print']) {
     await page.emulateMedia({media});
-    const overflow = await sheet.locator('.order').evaluateAll(badges => badges
-      .filter(b => b.scrollHeight > b.clientHeight || b.scrollWidth > b.clientWidth ||
-        b.getBoundingClientRect().right > b.nextElementSibling.getBoundingClientRect().left)
-      .map(b => b.textContent));
-    expect(overflow, media).toEqual([]);
+    await expectOrderNumbersToFit(sheet, media);
   }
   if (output && info.project.name === 'desktop') {
     await page.pdf({preferCSSPageSize:true,path:join(output,'orders.pdf')});
