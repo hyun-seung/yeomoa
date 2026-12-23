@@ -85,7 +85,8 @@ npm run verify
 
 - Spring 통합 검사는 기능별 테스트 클래스에서 `@YeomoaIntegration`과 `ApiTestSupport`를 함께 사용합니다. 같은 Spring 컨텍스트가 파일 저장소의 잠금을 유지합니다. DB가 필요 없는 준비 규칙은 `PreparationDomainTest`에서 검사합니다.
 - Playwright의 여행 시나리오는 `template-helpers.mjs`에서 준비 템플릿을, 경비 시나리오는 `member-helpers.mjs`에서 동행 변경과 알림을 검사합니다. GitHub Actions에서는 실패 위치를 찾을 수 있도록 GitHub 리포터도 사용합니다.
-- Node 첨부 검사는 20,000,001바이트를 보내 수신 한도를 확인합니다. 중단·동시 전송 검사는 서버가 첫 데이터를 받거나 요청 중단을 감지한 뒤 다음 단계로 넘어갑니다.
+- Node 첨부 검사는 20,000,001바이트를 보내 수신 한도를 확인합니다. 두 파일을 수신하는 동안 보낸 세 번째 요청은 5초 안에 `429 UPLOAD_BUSY`로 거절돼야 합니다. 5초는 테스트에서 응답을 기다리는 시간입니다.
+- `ExpensesTest`는 같은 두 동행자가 원화와 달러로 서로에게 갚을 돈이 있는 상황을 만듭니다. 달러를 일부 정산한 뒤 원화 합계·잔액·송금 추천이 그대로인지 PostgreSQL과 실제 API로 확인합니다.
 
 ### 화면 파일 구성
 

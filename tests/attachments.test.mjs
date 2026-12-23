@@ -73,8 +73,11 @@ async function fixture(t) {
   return f;
 }
 
-function rawRequest(f,client,path=f.path,headers={}) {
-  const req=httpRequest(f.origin+path,{method:'POST',signal:AbortSignal.timeout(10_000),headers:{...client.headers,'Content-Type':'image/png','X-File-Name':'pixel.png','Idempotency-Key':randomUUID(),...headers}});
+function rawUpload(f, {headers={}, timeoutMs=10_000}={}) {
+  const req=httpRequest(f.origin+f.path,{
+    method:'POST', signal:AbortSignal.timeout(timeoutMs),
+    headers:{...f.admin.headers,'Content-Type':'image/png','X-File-Name':'pixel.png','Idempotency-Key':randomUUID(),...headers}
+  });
   const result=once(req,'response').then(async ([response])=>{
     const parts=[];
     for await (const part of response) parts.push(part);
@@ -90,7 +93,7 @@ async function partialUpload(f,headers={}) {
   f.server.once('request',incoming=>{
     incoming.once('data',()=>started.resolve(incoming));
   });
-  const upload=rawRequest(f,f.admin,f.path,headers);
+  const upload=rawUpload(f,{headers});
   upload.req.write(png().subarray(0,8));
   const incoming=await Promise.race([started.promise,upload.result.then(({status})=>{
     throw new Error('Upload finished before the first chunk: '+status);
@@ -140,7 +143,7 @@ test('server rejects empty, oversized, malformed/truncated, type spoof, unsuppor
   const corrupt=png();corrupt[42]^=1;bad.push(['corrupt.png','image/png',corrupt,415]);
   for(const [name,mime,bytes,status] of bad) {const result=await f.admin.upload(f.path,[name,mime,bytes]);assert.equal(result.status,status,name);}
   const invalidName=await f.admin.upload(f.path,examples[0],randomUUID(),{'X-File-Name':'%ZZ'});assert.equal(invalidName.status,400);
-  const huge=rawRequest(f,f.admin,f.path,{'Content-Length':MAX_FILE_BYTES+1});
+  const huge=rawUpload(f,{headers:{'Content-Length':MAX_FILE_BYTES+1}});
   huge.req.flushHeaders();assert.equal((await huge.result).status,413);huge.req.destroy();
   assert.equal((await f.admin.call(f.path)).data.attachments.length,0);
   assert.equal(f.db.prepare('SELECT count(*) AS n FROM attachments').get().n,0);
@@ -214,7 +217,7 @@ test('lost-response upload intent replays once with matching bytes/name and reje
 
 test('chunked body one byte over the limit returns 413 without storing a row',async t => {
   const f=await fixture(t);
-  const {req,result}=rawRequest(f,f.admin);
+  const {req,result}=rawUpload(f);
   // Avoid writing more data after the server can already reject the request.
   req.write(Buffer.alloc(MAX_FILE_BYTES));
   req.end(Buffer.alloc(1));
@@ -233,18 +236,22 @@ test('interrupted transfer releases capacity and two partial uploads reject a th
   await Promise.all([aborted,reset]);
   assert.equal(f.db.prepare('SELECT count(*) AS n FROM attachments').get().n,0);
 
-  const first=await partialUpload(f);
-  const second=await partialUpload(f);
+  const pending=[];
   try {
-    const busy=await f.admin.upload(f.path);
+    pending.push(await partialUpload(f));
+    pending.push(await partialUpload(f));
+    // Fail before the two occupied slots time out and become available again.
+    const third=rawUpload(f,{timeoutMs:5_000});
+    third.req.end(png());
+    const busy=await third.result;
     assert.equal(busy.status,429);
-    assert.equal(busy.data.error.code,'UPLOAD_BUSY');
-    first.req.end(png().subarray(8));
-    second.req.end(png().subarray(8));
-    assert.deepEqual((await Promise.all([first.result,second.result])).map(r=>r.status),[201,201]);
+    assert.equal(JSON.parse(busy.data).error.code,'UPLOAD_BUSY');
+    for (const {req} of pending) req.end(png().subarray(8));
+    const completed=await Promise.all(pending.map(upload=>upload.result));
+    assert.deepEqual(completed.map(r=>r.status),[201,201]);
   } finally {
-    first.req.destroy();
-    second.req.destroy();
+    for (const {req} of pending) req.destroy();
+    await Promise.allSettled(pending.map(upload=>upload.result));
   }
   assert.equal((await f.admin.call(f.path)).data.attachments.length,2);
 });

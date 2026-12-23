@@ -81,6 +81,27 @@ class ExpensesTest extends ApiTestSupport {
         assertTrue(rows(a.get(path).data(),"summary").isEmpty());
     }
 
+    @Test void partialDollarSettlementLeavesOppositeWonDebtUnchanged() throws Exception {
+        Client owner = actor(null, null);
+        String trip = trip(owner), base = "/api/trips/" + trip, path = base + "/expenses";
+        Client editor = actor("editor", trip);
+        assertEquals(201, owner.write("POST", path, expense(editor.id, List.of(owner.id), "KRW", "1501", 1)).status());
+        assertEquals(201, owner.write("POST", path, expense(owner.id, List.of(editor.id), "USD", "10.01", 2)).status());
+        var before = rows(owner.get(path).data(), "summary");
+        assertEquals(2, before.size());
+        var won = before.stream().filter(row -> "KRW".equals(row.get("currency"))).findFirst().orElseThrow();
+        assertEquals(List.of(Map.of("senderId", owner.id, "recipientId", editor.id, "amount", "1501")), won.get("suggestions"));
+
+        var transfer = Map.of("version", 3, "currency", "USD", "senderId", editor.id,
+            "recipientId", owner.id, "amount", "2.30");
+        assertEquals(201, editor.write("POST", base + "/settlements", transfer).status());
+        var after = rows(editor.get(path).data(), "summary");
+        assertEquals(2, after.size());
+        assertTrue(after.contains(won), "KRW balances, totals and suggestions must be unchanged");
+        var usd = after.stream().filter(row -> "USD".equals(row.get("currency"))).findFirst().orElseThrow();
+        assertEquals(List.of(Map.of("senderId", editor.id, "recipientId", owner.id, "amount", "7.71")), usd.get("suggestions"));
+    }
+
     @Test void concurrentSettlementAndExpenseEditCommitOnlyOneLedgerChange() throws Exception {
         Client owner = actor(null,null);
         String tr = trip(owner), base = "/api/trips/"+tr, path = base+"/expenses";

@@ -71,6 +71,13 @@ class TravelDomainTest {
     }
 
     @Test void partialTransferPreservesZeroSumAndDoesNotChangeAnotherCurrency() {
+        var won = new CurrencyLedger("KRW");
+        won.payment("b", 3001);
+        CurrencyLedger.split(3001, Set.of("a", "b")).forEach(won::share);
+        var before = won.balances();
+        var expected = List.of(new CurrencyLedger.Transfer("a", "b", 1501));
+        assertEquals(expected, won.suggestions());
+
         var ledger = new CurrencyLedger("USD");
         ledger.payment("a", 101);
         CurrencyLedger.split(101, Set.of("b", "a")).forEach(ledger::share);
@@ -81,7 +88,9 @@ class TravelDomainTest {
         assertEquals(2, ledger.balances().size());
         assertEquals(0, ledger.balances().stream().mapToLong(CurrencyLedger.Balance::net).sum());
         assertEquals(List.of(new CurrencyLedger.Transfer("b", "a", 20)), ledger.suggestions());
-        assertTrue(new CurrencyLedger("KRW").suggestions().isEmpty());
+        assertEquals(3001, won.total());
+        assertEquals(before, won.balances());
+        assertEquals(expected, won.suggestions());
     }
 
     @Test void suggestedTransfersRespectPerTransferCeilingWithoutLosingRemainder() {
