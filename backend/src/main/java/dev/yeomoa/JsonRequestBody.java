@@ -122,7 +122,7 @@ final class JsonRequestBody {
 
         @Override public synchronized void onError(Throwable cause) {
             try {
-                fail(new DomainFailure(500, "INTERNAL", "저장소 처리 중 문제가 생겼어요. 잠시 후 다시 시도해 주세요."));
+                fail(DomainFailure.internal());
             } catch (IOException disconnected) {
                 // Completion still releases the container's input cycle.
             }

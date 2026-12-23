@@ -14,7 +14,11 @@ final class StaticAssets {
         String resource = switch (path) {
             case "/", "/index.html" -> "static/index.html";
             case "/app.css" -> "static/app.css";
+            case "/collaboration.css" -> "static/collaboration.css";
+            case "/planning.css" -> "static/planning.css";
             case "/presentation.js" -> "static/presentation.js";
+            case "/reminders.js" -> "static/reminders.js";
+            case "/preparation.js" -> "static/preparation.js";
             case "/app.js" -> "static/app.js";
             case "/expenses.html" -> "static/expenses.html";
             case "/expenses.css" -> "static/expenses.css";

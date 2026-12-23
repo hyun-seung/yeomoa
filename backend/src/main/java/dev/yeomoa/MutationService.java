@@ -1,4 +1,3 @@
-// Migration scaffold; implementation starts after independent technical design review.
 package dev.yeomoa;
 
 import java.nio.charset.StandardCharsets;
@@ -167,21 +166,4 @@ public class MutationService {
     record Reply(int status,String text,String type,String id,boolean replay) {
         static Reply of(int status,Object body,String type,String id) { return new Reply(status,json(body),type,id,false); }
     }
-}
-
-final class Sql {
-    private Sql() {}
-    static Map<String,Object> one(JdbcTemplate db,String sql,Object... args) {
-        List<Map<String,Object>> rows=db.queryForList(sql,args); return rows.isEmpty()?null:rows.getFirst();
-    }
-    static Map<String,Object> publicRow(Map<String,Object> row) {
-        Map<String,Object> result=new LinkedHashMap<>();
-        row.forEach((key,value)->{
-            StringBuilder camel=new StringBuilder(); boolean upper=false;
-            for(char c:key.toCharArray()) { if(c=='_') upper=true; else {camel.append(upper?Character.toUpperCase(c):c);upper=false;} }
-            result.put(camel.toString(),value);
-        });
-        return result;
-    }
-    static String id() {return UUID.randomUUID().toString();}
 }

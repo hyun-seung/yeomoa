@@ -1,0 +1,142 @@
+package dev.yeomoa;
+
+import static org.junit.jupiter.api.Assertions.*;
+import java.util.*;
+import java.util.concurrent.*;
+import org.junit.jupiter.api.*;
+
+@YeomoaIntegration
+class ExpensesTest extends ApiTestSupport {
+    @Test void expenseRolesExactCurrenciesAndReplay() throws Exception {
+        Client owner=actor(null,null);
+        String tr=trip(owner), path="/api/trips/"+tr+"/expenses", key=Sql.id();
+        Client viewer=actor("viewer",tr), editor=actor("editor",tr), outsider=actor(null,null);
+        var all=List.of(viewer.id,owner.id,editor.id);
+        var body=expense(owner.id, all,"USD","10.01",1);
+        assertEquals(404,outsider.get(path).status());
+        assertEquals(404,outsider.write("POST",path,body).status());
+        assertEquals(403,viewer.write("POST",path,body).status());
+        assertEquals(400,editor.write("POST",path,body,null).status());
+        Result created=editor.write("POST",path,body,key);
+        assertEquals(201,created.status(),created.data().toString());
+        assertEquals(created.data(),editor.write("POST",path,body,key).data());
+        assertEquals(409,editor.write("POST",path,expense(owner.id,all,"USD","10.02",2),key).status());
+        assertEquals(201,owner.write("POST",path,expense(viewer.id,List.of(owner.id),"KRW","90071992547409",2)).status());
+        var result=viewer.get(path).data();
+        var summary=rows(result,"summary");
+        assertEquals(2,summary.size());
+        assertEquals("90071992547409",summary.getFirst().get("total"));
+        assertEquals("10.01",summary.getLast().get("total"));
+        var usd=rows(result,"expenses").stream().filter(e->e.get("currency").equals("USD")).findFirst().orElseThrow();
+        var ids=all.stream().sorted().toList();
+        assertEquals(Map.of(ids.get(0),"3.34",ids.get(1),"3.34",ids.get(2),"3.33"),usd.get("shares"));
+        assertEquals(3,((Number)result.get("version")).intValue());
+        db.update("UPDATE memberships SET role='viewer' WHERE user_id=? AND trip_id=?",editor.id,tr);
+        assertEquals(403,editor.write("POST",path,body,key).status());
+    }
+
+    @Test void invalidExpensesNeverAdvanceVersion() throws Exception {
+        Client owner=actor(null,null);
+        String path="/api/trips/"+trip(owner)+"/expenses", id=owner.id;
+        for(Object value:List.of(1, "0","-1","1.05","1e2","1000000000000000","1,200")) {
+            assertEquals(400,owner.write("POST",path,expense(id,List.of(id),"JPY",value,1)).status());
+        }
+        for(var body:List.of(expense(id,List.of(id),"USD","0.001",1),expense(id,List.of(id),"XYZ","1",1),
+                expense(id,List.of(),"USD","1",1),expense(id,List.of(id,id),"USD","1",1),
+                expense(Sql.id(),List.of(id),"USD","1",1),expense(id,List.of(Sql.id()),"USD","1",1))) {
+            assertEquals(400,owner.write("POST",path,body).status());
+        }
+        assertEquals(1,((Number)owner.get(path).data().get("version")).intValue());
+        assertEquals(0,db.queryForObject("SELECT count(*) FROM expense_shares",Integer.class));
+    }
+
+    @Test void partialSettlementAndReversalAfterExpenseChanges() throws Exception {
+        Client a=actor(null,null);
+        String tr=trip(a), base="/api/trips/"+tr, path=base+"/expenses", payments=base+"/settlements";
+        Client b=actor("editor",tr), viewer=actor("viewer",tr);
+        Result created=a.write("POST",path,expense(a.id,List.of(b.id),"EUR","12.30",1));
+        String edit=path+"/"+created.data().get("id"), key=Sql.id();
+        var transfer=Input.map("version",2,"currency","EUR","senderId",b.id,"recipientId",a.id,"amount","12.31");
+        assertEquals(400,b.write("POST",payments,transfer).status());
+        transfer.put("amount","2.30");
+        assertEquals(403,viewer.write("POST",payments,transfer).status());
+        transfer.put("recipientId",b.id);
+        assertEquals(400,b.write("POST",payments,transfer).status());
+        transfer.put("recipientId",a.id);
+        Result paid=b.write("POST",payments,transfer,key);
+        assertEquals(201,paid.status());
+        assertEquals(paid.data(),b.write("POST",payments,transfer,key).data());
+        assertEquals(409,b.write("POST",payments,transfer).status());
+        var after=rows(a.get(path).data(),"summary").getFirst();
+        assertEquals(List.of(Map.of("senderId",b.id,"recipientId",a.id,"amount","10.00")),after.get("suggestions"));
+        assertEquals(409,b.write("DELETE",edit,Map.of("version",2)).status());
+        assertEquals(200,a.write("PUT",edit,expense(a.id,List.of(b.id),"EUR","2.30",3)).status());
+        assertTrue(rows(rows(a.get(path).data(),"summary").getFirst(),"suggestions").isEmpty());
+        assertEquals(200,a.write("DELETE",edit,Map.of("version",4)).status());
+        var overpaid=rows(a.get(path).data(),"summary").getFirst();
+        assertEquals(List.of(Map.of("senderId",a.id,"recipientId",b.id,"amount","2.30")),overpaid.get("suggestions"));
+        String undo=payments+"/"+paid.data().get("id");
+        assertEquals(403,viewer.write("DELETE",undo,Map.of("version",5)).status());
+        assertEquals(200,b.write("DELETE",undo,Map.of("version",5)).status());
+        assertTrue(rows(a.get(path).data(),"summary").isEmpty());
+    }
+
+    @Test void concurrentSettlementAndExpenseEditCommitOnlyOneLedgerChange() throws Exception {
+        Client owner = actor(null,null);
+        String tr = trip(owner), base = "/api/trips/"+tr, path = base+"/expenses";
+        Client editor = actor("editor",tr);
+        Result created = owner.write("POST",path,expense(owner.id,List.of(editor.id),"KRW","12000",1));
+        assertEquals(201,created.status());
+        String editPath = path+"/"+created.data().get("id");
+        var edit = expense(owner.id,List.of(editor.id),"KRW","4000",2);
+        var payment = Input.map("version",2,"currency","KRW","senderId",editor.id,
+            "recipientId",owner.id,"amount","9000");
+
+        // Both requests are valid at v2. The reduced expense would no longer allow this payment.
+        var start = new CyclicBarrier(2);
+        Result edited, paid;
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var update = pool.submit(() -> {
+                start.await(5,TimeUnit.SECONDS);
+                return owner.write("PUT",editPath,edit);
+            });
+            var transfer = pool.submit(() -> {
+                start.await(5,TimeUnit.SECONDS);
+                return editor.write("POST",base+"/settlements",payment);
+            });
+            edited = update.get();
+            paid = transfer.get();
+        }
+        boolean paymentWon = paid.status() == 201;
+        assertEquals(paymentWon ? 409 : 200,edited.status());
+        assertEquals(paymentWon ? 201 : 409,paid.status());
+        assertEquals("VERSION_CONFLICT",(paymentWon ? edited : paid).item("error").get("code"));
+
+        var ledger = owner.get(path).data();
+        assertEquals(3,((Number)ledger.get("version")).intValue());
+        var expenses = rows(ledger,"expenses");
+        var payments = rows(ledger,"settlements");
+        assertEquals(1,expenses.size());
+        assertEquals(paymentWon ? "12000" : "4000",expenses.getFirst().get("amount"));
+        assertEquals(paymentWon ? 1 : 0,payments.size());
+        if (paymentWon) assertEquals(paid.data().get("id"),payments.getFirst().get("id"));
+        assertEquals(List.of(Map.of("senderId",editor.id,"recipientId",owner.id,"amount",paymentWon ? "3000" : "4000")),
+            rows(ledger,"summary").getFirst().get("suggestions"));
+    }
+
+    @Test void firstExpenseRaceHasOneWinner() throws Exception {
+        Client a=actor(null,null);
+        String tr=trip(a), path="/api/trips/"+tr+"/expenses";
+        Client b=actor("editor",tr);
+        var body=expense(a.id,List.of(a.id,b.id),"KRW","1",1);
+        try(var pool=Executors.newFixedThreadPool(2)) {
+            var start=new CountDownLatch(1);
+            var first=pool.submit(()->{start.await();return a.write("POST",path,body);});
+            var second=pool.submit(()->{start.await();return b.write("POST",path,body);});
+            start.countDown();
+            assertEquals(List.of(201,409),java.util.stream.Stream.of(first.get().status(),second.get().status()).sorted().toList());
+        }
+        assertEquals(1,rows(a.get(path).data(),"expenses").size());
+        assertEquals(1,db.queryForObject("SELECT sum(amount_minor) FROM expense_shares",Integer.class));
+    }
+}

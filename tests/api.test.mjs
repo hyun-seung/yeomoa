@@ -13,7 +13,9 @@ import {createApp} from '../server/index.mjs';
 import {digest} from '../server/security.mjs';
 
 const presentation = await readFile(new URL('../public/presentation.js', import.meta.url), 'utf8');
-const client = presentation + '\n' + await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+const scripts = ['reminders.js', 'preparation.js', 'app.js'];
+const sources = await Promise.all(scripts.map(name => readFile(new URL('../public/'+name, import.meta.url), 'utf8')));
+const client = [presentation, ...sources].join('\n');
 
 async function fixture(t) {
   const directory = await mkdtemp(pathJoin(tmpdir(), 'yeomoa-test-'));
@@ -297,6 +299,16 @@ test('allowlisted static paths, traversal protection, security headers and reque
   const html = await index.text();
   assert.match(html,/Yeomoa/);
   assert.match(html, /src="presentation\.js"[^]*src="app\.js"/);
+  for (const name of [...scripts, 'collaboration.css', 'planning.css']) {
+    const path = '/' + name;
+    assert.ok(html.includes('"'+name+'"'));
+    const response = await fetch(f.origin+path);
+    const head = await fetch(f.origin+path, {method:'HEAD'});
+    assert.equal(response.status,200);
+    assert.equal(head.status,200);
+    assert.equal((await head.arrayBuffer()).byteLength,0);
+    assert.equal(await response.text(),await readFile(new URL('../public/'+name,import.meta.url),'utf8'));
+  }
   const helpers = await fetch(f.origin + '/presentation.js');
   assert.match(helpers.headers.get('content-type'), /^text\/javascript/);
   assert.equal(await helpers.text(), presentation);

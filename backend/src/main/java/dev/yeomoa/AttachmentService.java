@@ -59,7 +59,7 @@ public class AttachmentService {
                 long used=db.queryForObject("SELECT active_bytes FROM storage_usage WHERE id=1 FOR UPDATE",Long.class);
                 Sql.one(db,"SELECT id FROM reservations WHERE id=? FOR UPDATE",reservation);
                 if(db.queryForObject("SELECT count(*) FROM attachments WHERE reservation_id=? AND state='ready'",Long.class,reservation)>=10)throw new DomainFailure(409,"FILE_LIMIT","예약당 첨부자료는 최대 10개예요.");
-                if(used+received.size()>storage.maxBytes)throw new DomainFailure(507,"STORAGE_FULL","저장 공간이 부족해요.");
+                if(used+received.size()>storage.maxBytes)throw DomainFailure.storageFull();
                 String objectKey;
                 try {objectKey=storage.promote(received);}catch(IOException e){throw storage.fail();}
                 String id=Sql.id();long now=System.currentTimeMillis();

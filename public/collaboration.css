@@ -1,0 +1,143 @@
+.people-history{border-top:1px solid var(--line);margin-top:18px;padding-top:18px}
+.history-view #dialog-title{margin:0}
+.history-heading{display:flex;gap:8px;align-items:center;justify-content:space-between;font-size:13px;color:var(--sub)}
+.history-heading button{min-height:44px;font-size:13px;font-weight:620;text-decoration:underline;text-underline-offset:3px;flex:none}
+.history-view .history-note{font-size:13px;color:var(--sub);line-height:1.6;margin:0 0 12px}
+.history-list{list-style:none;margin:0;padding:0}
+.history-list li{display:flex;gap:12px;border-top:1px solid var(--line);padding:15px 0}
+.history-list li:last-child{border-bottom:1px solid var(--line)}
+.history-details{min-width:0;overflow-wrap:anywhere;flex:1}
+.history-details strong{display:block;font-size:16px;line-height:1.45}
+.history-view .history-what{font-size:14px;color:var(--ink);line-height:1.6;margin:2px 0}
+.history-view .history-by{font-size:13px;color:var(--sub);line-height:1.6;margin:0}
+.history-symbol{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:11px;background:var(--mint);color:var(--g)}
+.history-symbol.history-booking{background:#eef2ff;color:#4257a3}
+.history-symbol .icon{width:20px;height:20px}
+.history-status:not(:empty){padding:16px 0;color:var(--sub);font-size:14px;line-height:1.7;overflow-wrap:anywhere}
+.history-view .dialog-actions{margin-top:18px;justify-content:flex-start}
+
+dialog:has(.history-view){overscroll-behavior:contain}
+
+.atlas-link,.expense-link{display:flex;align-items:center;gap:10px;margin:16px 0;padding:14px 18px;border-radius:16px;color:#075541;background:linear-gradient(110deg,#e3f5ee,#edf7fa);font-size:15px;font-weight:700;text-decoration:none}
+.atlas-link .icon:last-child,.expense-link .icon:last-child{margin-left:auto}
+.atlas-link:hover{background:#d8f1e7}
+.trip-tools{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,275px),1fr));gap:10px;margin:16px 0}
+.trip-tools a{margin:0}
+.trip-tools .expense-link{background:#fff0d9;color:#814619}
+.trip-tools .expense-link:hover{background:#ffe7bf}
+
+/* Account settings and personal trip organization */
+.account-heading,.manage-row{display:flex;align-items:center;gap:14px}
+.account-heading{margin:20px 0;padding:16px;background:var(--mint);border-radius:16px;overflow-wrap:anywhere}
+.account-heading .avatar{width:44px;height:44px;flex:none;background:var(--g);color:white}
+.account-heading small{display:block;color:var(--sub);margin-top:4px}
+.manage-options{border-block:1px solid var(--line);margin:16px 0}
+.manage-row{width:100%;min-height:56px;padding:12px 4px;text-align:left;font-weight:600;color:var(--ink);background:none;border:0}
+.manage-row+.manage-row{border-top:1px solid var(--line)}
+.manage-row .icon{width:20px;height:20px;color:var(--g)}
+.manage-row .icon:last-child{margin-left:auto;color:var(--sub);width:16px}
+.manage-row:hover{color:var(--g);background:#f5faf7}
+.manage-summary,.form-fields label,.delete-warning{overflow-wrap:anywhere}
+.manage-summary strong{font-size:18px;color:var(--ink)}
+.withdraw-link{background:none;border:none;padding:10px 0;color:#984434;font-size:13px;text-decoration:underline;text-underline-offset:4px;margin-top:12px;min-height:44px}
+.delete-warning{color:#853b2e;padding:16px;background:#fff3ee;line-height:1.65;font-size:14px;border-radius:14px}
+.delete-warning ul{padding-left:20px;margin-block:8px}
+.delete-warning .check-label{display:flex;align-items:flex-start;gap:10px}
+.delete-warning input[type=checkbox]{flex:none;width:20px;height:20px;margin:2px 0 0}
+.destructive button.primary{background:#a33b2b;color:#fff}
+.destructive button.primary:hover{background:#862819}
+[data-account] .form-fields,[data-trip-manage] .form-fields{grid-template-columns:minmax(0,1fr)}
+[data-account] select,[data-account] label,[data-trip-manage] label{min-width:0;max-width:100%}
+.trip-filters{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:20px}
+.trip-filters button{border:1px solid var(--line);background:#fff;color:var(--sub);border-radius:24px;padding:9px 15px;min-height:42px;font-size:14px;font-weight:600}
+.trip-filters button[aria-pressed=true]{color:white;background:var(--g);border-color:var(--g)}
+.trip-filters span{font-size:12px;margin-left:3px;font-variant-numeric:tabular-nums}
+.trip-item{position:relative;min-width:0}
+.trip-item .trip-card{display:block;height:100%;overflow-wrap:anywhere}
+.trip-item .trip-cover>span:first-child{font-size:14px;letter-spacing:.01em;line-height:1.4}
+.trip-manage{position:absolute;right:14px;bottom:10px;min-width:60px;min-height:44px;font-size:14px;font-weight:600;border:0;background:transparent;color:var(--g);border-radius:12px}
+.trip-manage:hover{background:var(--mint)}
+.trip-item .trip-card-link{width:max-content;gap:8px;font-size:14px;font-weight:600}
+@media(max-width:660px){
+  .trip-grid{grid-template-columns:minmax(0,1fr);gap:16px}
+  .trip-filters{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+  .trip-filters button{padding:6px 0;font-size:13px;border-radius:14px}
+  .trip-filters span{display:block;margin:2px 0 0}
+  .trip-item .trip-cover{height:146px;padding:20px}
+  .trip-item .trip-cover>strong{font-size:56px}
+}
+
+/* Transfer responsibility without leaving the travel group. */
+.transfer-entry,.transfer-trip,.transfer-confirm{border-radius:14px;background:var(--mint);padding:16px}
+.transfer-entry{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-top:16px}
+.transfer-entry strong{color:var(--g);font-size:15px}
+.transfer-entry p,.transfer-confirm p{margin:4px 0 0;font-size:13px;line-height:1.55;color:var(--sub)}
+.transfer-entry button{min-height:44px}
+#transfer-form{overflow-wrap:anywhere}
+#transfer-form .transfer-trip{display:flex;align-items:center;gap:10px;margin:20px 0;color:var(--g)}
+.transfer-trip .icon{width:22px;height:22px;flex:none}
+#transfer-form select{max-width:100%;min-width:0}
+.transfer-details{padding:6px 0 12px}
+#transfer-form .transfer-details p{margin:12px 0;font-size:14px;line-height:1.65}
+#transfer-form .transfer-confirm p{font-size:12px;line-height:1.5;margin:0 0 10px}
+#transfer-form .transfer-confirm label{display:flex;align-items:flex-start;gap:10px;line-height:1.6;font-weight:600;cursor:pointer}
+#transfer-form input[type=checkbox]{flex:none;width:20px;height:20px;min-height:20px;padding:0;margin:2px 0 0;accent-color:var(--g)}
+#transfer-form .form-error:empty{display:none}
+@media(max-width:385px){
+  .transfer-entry button{width:100%}
+  #transfer-form .transfer-trip{padding:12px;margin:14px 0}
+  #transfer-form .transfer-details{padding-bottom:6px}
+  #transfer-form .transfer-details p{margin:8px 0}
+  #transfer-form .dialog-actions{margin-top:16px}
+  #transfer-form .dialog-actions button{flex:1 0 auto;padding-inline:10px}
+}
+
+/* Ending one trip membership is separate from changing an editing role. */
+.exit-link{display:block;min-height:44px;margin-top:6px;padding:6px 2px;background:none;border:0;color:#963d2e;font-size:14px;font-weight:600;text-decoration:underline;text-underline-offset:4px}
+.member-role-edit[hidden]+.exit-link{display:none}
+.member-role-rows .exit-link{margin-left:auto}
+#member-exit-form{overflow-wrap:anywhere}
+#member-exit-form .exit-summary{display:grid;gap:10px;padding:16px;margin:18px 0;background:#f3f7f5;border-radius:14px;color:var(--ink)}
+.exit-summary>div{display:grid;gap:4px;border-top:1px solid var(--line);padding-top:12px}
+.exit-summary span,.exit-summary small{color:var(--sub);font-size:13px}
+#member-exit-form p{font-size:14px;line-height:1.6;margin:12px 0}
+#member-exit-form .hint{font-size:13px}
+#member-exit-form .exit-confirm{display:flex;gap:10px;align-items:flex-start;margin-top:18px;padding:14px;color:#843527;background:#fff3ee;border-radius:12px;line-height:1.55;cursor:pointer}
+#member-exit-form input[type=checkbox]{flex:none;width:20px;height:20px;min-height:20px;padding:0;margin:1px 0 0;accent-color:#963d2e}
+#member-exit-form .form-error:empty{display:none}
+#member-exit-form .dialog-actions button:disabled{background:#e1e8e4;color:#465953}
+@media(max-width:385px){
+  #member-exit-form .exit-summary{padding:12px;margin:12px 0}
+  #member-exit-form p{margin:8px 0}
+  #member-exit-form .dialog-actions{margin-top:14px}
+  #member-exit-form .dialog-actions button{padding-inline:10px;flex:1 0 auto}
+}
+
+/* Shared trip activity */
+#trip-alerts{display:grid;place-items:center;flex:0 0 44px;height:44px;margin-left:10px;border:1px solid var(--line);border-radius:50%;background:white;color:var(--deep);position:relative}
+#trip-alerts:hover{background:var(--mint)}
+#trip-alerts .icon{width:22px;height:22px}
+#trip-alerts span{position:absolute;right:-3px;top:-3px;min-width:20px;padding:0 4px;border-radius:18px;color:white;background:#ad412c;border:2px solid white;font-size:11px;line-height:17px;font-weight:750}
+.trip-info .trip-badge,.new-label{display:inline-flex;align-items:center;gap:5px;vertical-align:middle;background:#ffeadf;color:#8d321e;border-radius:8px;font-weight:700;font-size:12px;padding:3px 7px}
+.trip-info .trip-badge{margin-right:10px;font-size:13px}
+.trip-badge .icon{width:15px;height:15px}
+.read-summary{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin:4px 0 12px;padding:10px 14px;background:var(--mint);border-radius:14px;color:var(--g);font-size:14px}
+.read-summary button{min-height:40px;padding:6px 12px;font-size:14px;background:#fff}
+.history-list .new-label{margin:0 7px 2px 0;line-height:1.45}
+.history-list .history-member{background:#fff1dd;color:#804619}
+.history-list .unread{background:linear-gradient(90deg,transparent,#f7fbf9 20%,#f7fbf9)}
+@media(min-width:761px) and (max-width:1100px){
+  .top:has(#trip-alerts:not([hidden])) .switch{display:none}
+  #desktop-nav{gap:12px;transform:none}
+}
+@media(max-width:760px){
+  .app-header:has(#trip-alerts:not([hidden])) .profile{margin-left:8px}
+  #trip-alerts{margin-left:6px}
+  #save-offline-trip{margin-left:auto}
+}
+@media(max-width:440px){
+  .top:has(#trip-alerts:not([hidden])) .switch{display:none}
+  #save-offline-trip{padding-inline:7px}
+  .read-summary{padding:8px 10px;font-size:13px}
+  .read-summary button{padding:6px 9px;font-size:13px}
+}

@@ -1,59 +1,102 @@
-// Migration scaffold; implementation starts after independent technical design review.
 package dev.yeomoa;
 
-import java.util.*;
+import dev.yeomoa.preparation.Task;
+import dev.yeomoa.preparation.TaskRepository;
+import dev.yeomoa.preparation.TaskTemplates;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 @Service
 public class PreparationService {
-    final JdbcTemplate db; final TripService trips;
-    PreparationService(JdbcTemplate db,TripService trips) {this.db=db;this.trips=trips;}
-    record TaskInput(String name,String status,String date,String assignee,String scope,long version) {}
-    TaskInput input(Object raw,boolean editing) {
-        List<String> fields=new ArrayList<>(List.of("name","status","dueDate","assigneeId","scope"));if(editing)fields.add("version");
-        Map<String,Object> b=Input.object(raw,fields);
-        String status=Input.choice(Input.defaultValue(b,"status","todo"),List.of("todo","progress","done","na"),"INVALID_STATUS","준비 상태를 확인해 주세요.");
-        String scope=Input.choice(Input.defaultValue(b,"scope","shared"),List.of("shared","private"),"INVALID_SCOPE","공유 범위를 확인해 주세요.");
-        Object a=b.get("assigneeId");if("".equals(a)) a=null;
-        if(a!=null && (!(a instanceof String) || ((String)a).length()>64)) throw new DomainFailure(400,"INVALID_ASSIGNEE","여행 참여자를 선택해 주세요.");
-        return new TaskInput(Input.text(b.get("name"),"준비할 일",100),status,Input.date(b.get("dueDate")),MutationService.utf8((String)a),scope,editing?Input.version(b.get("version")):0);
+    private final TaskRepository tasks;
+    private final TripService trips;
+
+    PreparationService(JdbcTemplate db, TripService trips) {
+        this.tasks = new TaskRepository(db);
+        this.trips = trips;
     }
-    Map<String,Object> get(String trip,String id,String actor,String mode,boolean deleted,boolean lock) {
-        trips.member(trip,actor,mode,lock);
-        Map<String,Object> t=Sql.one(db,"SELECT * FROM tasks WHERE id=? AND trip_id=?",id,trip);
-        if(t==null || !deleted && Boolean.TRUE.equals(t.get("deleted")) || t.get("scope").equals("private") && !t.get("creator_id").equals(actor)) throw DomainFailure.notFound();
-        return t;
+
+    private static final List<Map<String,Object>> PREVIEWS = TaskTemplates.catalog().stream().map(template ->
+        Input.map("id", template.id(), "title", template.title(), "items", template.items().stream()
+            .map(item -> Input.map("name", item.name(), "daysBefore", item.daysBefore())).toList())).toList();
+
+    static Map<String,Object> response(Task task) {
+        return Input.map("id", task.id(), "tripId", task.tripId(), "creatorId", task.creatorId(),
+            "name", task.name(), "status", task.status(), "dueDate", task.dueDate(), "assigneeId", task.assigneeId(),
+            "scope", task.scope(), "version", task.version(), "createdAt", task.createdAt());
     }
-    Map<String,Object> visible(Map<String,Object> row) {Map<String,Object> result=Sql.publicRow(row);result.remove("deleted");return result;}
-    Map<String,Object> list(String trip,String actor) {
-        trips.member(trip,actor,"read",true);
-        List<Map<String,Object>> tasks=db.queryForList("SELECT * FROM tasks WHERE trip_id=? AND NOT deleted AND (scope='shared' OR creator_id=?) ORDER BY created_at,id COLLATE \"C\"",trip,actor).stream().map(this::visible).toList();
-        long total=tasks.stream().filter(t->!t.get("status").equals("na")).count(),done=tasks.stream().filter(t->t.get("status").equals("done")).count();
-        return Input.map("tasks",tasks,"templates",TaskTemplates.PREVIEWS,"completion",Input.map("done",done,"total",total,"percent",total==0?0:Math.round(done*100.0/total)));
+
+    private Task get(String trip, String id, String actor, String mode, boolean includeDeleted, boolean lock) {
+        trips.member(trip, actor, mode, lock);
+        return tasks.find(trip, id).filter(task -> task.visibleTo(actor, includeDeleted))
+            .orElseThrow(DomainFailure::notFound);
     }
+
+    Map<String,Object> detail(String trip, String id, String actor) {
+        return Map.of("task", response(get(trip, id, actor, "read", false, true)));
+    }
+
+    Map<String,Object> list(String trip, String actor) {
+        trips.member(trip, actor, "read", true);
+        var visible = tasks.visible(trip, actor);
+        var progress = Task.completion(visible);
+        return Input.map("tasks", visible.stream().map(PreparationService::response).toList(),
+            "templates", PREVIEWS, "completion", Input.map("done", progress.done(), "total", progress.total(),
+                "percent", progress.percent()));
+    }
+
     MutationService.Reply applyTemplate(String trip, String actor, Object raw) {
-        return TaskTemplates.apply(db, trip, actor, raw);
+        var selection = PreparationRequests.template(raw);
+        // Serialize applications before taking a fresh snapshot of matching tasks.
+        var current = tasks.lockDeparture(trip).orElseThrow(DomainFailure::notFound);
+        String start = selection.startDate();
+        if (start != null && !start.equals(current.startDate()))
+            throw new DomainFailure(409, "DEPARTURE_CHANGED", "출발일이 바뀌었어요. 새 날짜를 확인한 뒤 다시 선택해 주세요.");
+        var names = selection.items().stream().map(TaskTemplates.Item::name).toList();
+        var existing = tasks.existing(trip, actor, selection.scope(), names);
+        long createdAt = System.currentTimeMillis();
+        int created = 0;
+        for (var item : selection.items()) {
+            if (existing.contains(item.name())) continue;
+            String due = start == null ? null : Input.date(LocalDate.parse(start).minusDays(item.daysBefore()).toString());
+            var draft = new Task.Draft(item.name(), "todo", due, null, selection.scope(), 0);
+            tasks.insert(Sql.id(), trip, actor, draft, createdAt + created);
+            created++;
+        }
+        return MutationService.Reply.of(200, Map.of("created", created, "skipped", names.size() - created),
+            "task-template", trip);
     }
-    void authorize(String trip,String id,String actor,TaskInput in) {
-        trips.lockMembers(trip,actor,in==null?null:in.assignee(),"write");
-        if(id!=null) get(trip,id,actor,"write",true,true);
+
+    void checkWriteAccess(String trip, String id, String actor) {
+        get(trip, id, actor, "write", true, false);
     }
-    MutationService.Reply create(String trip,String actor,TaskInput in) {
-        String id=Sql.id();
-        db.update("INSERT INTO tasks(id,trip_id,creator_id,name,status,due_date,assignee_id,scope,created_at) VALUES(?,?,?,?,?,?,?,?,?)",id,trip,actor,in.name(),in.status(),in.date(),in.assignee(),in.scope(),System.currentTimeMillis());
-        return MutationService.Reply.of(201,Map.of("task",visible(get(trip,id,actor,"read",false,true))),"task",id);
+
+    void authorize(String trip, String id, String actor, Task.Draft input) {
+        trips.lockMembers(trip, actor, input == null ? null : input.assigneeId(), "write");
+        if (id != null) get(trip, id, actor, "write", true, true);
     }
-    MutationService.Reply update(String trip,String id,String actor,TaskInput in) {
-        Map<String,Object> t=get(trip,id,actor,"write",false,true);
-        if(!in.scope().equals(t.get("scope")) && !t.get("creator_id").equals(actor)) throw new DomainFailure(403,"CREATOR_ONLY","공유 범위는 작성자만 변경할 수 있어요.");
-        Input.changed(db.update("UPDATE tasks SET name=?,status=?,due_date=?,assignee_id=?,scope=?,version=version+1 WHERE id=? AND version=? AND NOT deleted AND version<9007199254740991",in.name(),in.status(),in.date(),in.assignee(),in.scope(),id,in.version()));
-        return MutationService.Reply.of(200,Map.of("task",visible(get(trip,id,actor,"read",false,true))),"task",id);
+
+    MutationService.Reply create(String trip, String actor, Task.Draft input) {
+        String id = Sql.id();
+        tasks.insert(id, trip, actor, input, System.currentTimeMillis());
+        return MutationService.Reply.of(201, detail(trip, id, actor), "task", id);
     }
-    MutationService.Reply delete(String trip,String id,String actor,Object body) {
-        Map<String,Object> b=Input.object(body,List.of("version"));long version=Input.version(b.get("version"));
-        get(trip,id,actor,"write",false,true);
-        Input.changed(db.update("UPDATE tasks SET deleted=true,version=version+1 WHERE id=? AND version=? AND NOT deleted AND version<9007199254740991",id,version));
-        return MutationService.Reply.of(200,Map.of("deleted",true),"task",id);
+
+    MutationService.Reply update(String trip, String id, String actor, Task.Draft input) {
+        Task task = get(trip, id, actor, "write", false, true);
+        if (!task.canSetScope(actor, input.scope()))
+            throw new DomainFailure(403, "CREATOR_ONLY", "공유 범위는 작성자만 변경할 수 있어요.");
+        Input.changed(tasks.update(trip, id, input));
+        return MutationService.Reply.of(200, detail(trip, id, actor), "task", id);
+    }
+
+    MutationService.Reply delete(String trip, String id, String actor, Object raw) {
+        long version = Input.version(Input.object(raw, List.of("version")).get("version"));
+        get(trip, id, actor, "write", false, true);
+        Input.changed(tasks.delete(trip, id, version));
+        return MutationService.Reply.of(200, Map.of("deleted", true), "task", id);
     }
 }

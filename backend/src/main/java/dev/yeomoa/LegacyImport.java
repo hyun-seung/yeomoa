@@ -75,7 +75,7 @@ public class LegacyImport {
             }
             db.update("INSERT INTO itinerary_versions(trip_id) SELECT id FROM trips");
             db.update("UPDATE storage_usage SET active_bytes=(SELECT coalesce(sum(size),0) FROM attachments WHERE state='ready') WHERE id=1");
-            if(db.queryForObject("SELECT active_bytes FROM storage_usage WHERE id=1",Long.class)>storage.maxBytes)throw new DomainFailure(507,"STORAGE_FULL","저장 공간이 부족해요.");
+            if(db.queryForObject("SELECT active_bytes FROM storage_usage WHERE id=1",Long.class)>storage.maxBytes)throw DomainFailure.storageFull();
             storage.hook.accept("importBeforeCommit");db.update("UPDATE import_runs SET phase='complete' WHERE digest=?",digest);return null;
         });
         verify(data,fileById);

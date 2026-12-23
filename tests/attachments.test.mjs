@@ -43,10 +43,10 @@ async function fixture(t) {
   const directory=await mkdtemp(join(tmpdir(),'yeomoa-files-')), dbPath=join(directory,'test.sqlite');
   let app,child,origin;
   const start=async () => {app=createApp({dbPath});app.server.listen(0,'127.0.0.1');await once(app.server,'listening');origin=`http://127.0.0.1:${app.server.address().port}`;};
-  const stop=async () => {if(app){await app.close();app=null;}if(child){const ended=once(child,'exit');child.kill('SIGTERM');await ended;child=null;}};
+  const stop=async () => {if(app){app.server.closeAllConnections();await app.close();app=null;}if(child){const ended=once(child,'exit');child.kill('SIGTERM');await ended;child=null;}};
   await start();
   t.after(async () => {await stop();await rm(directory,{recursive:true,force:true});});
-  const f={get db(){return app.db;},get origin(){return origin;},
+  const f={get server(){return app.server;},get db(){return app.db;},get origin(){return origin;},
     async restartProcess(){
       await stop();
       const url=pathToFileURL(resolve('server/index.mjs')).href;
@@ -74,10 +74,28 @@ async function fixture(t) {
 }
 
 function rawRequest(f,client,path=f.path,headers={}) {
-  const req=httpRequest(f.origin+path,{method:'POST',headers:{...client.headers,'Content-Type':'image/png','X-File-Name':'pixel.png','Idempotency-Key':randomUUID(),...headers}});
-  req.on('error',() => {});
-  const result=new Promise(resolveResult => {req.once('response',res => {const parts=[];res.on('data',data => parts.push(data));res.on('end',() => resolveResult({status:res.statusCode,data:Buffer.concat(parts)}));});});
+  const req=httpRequest(f.origin+path,{method:'POST',signal:AbortSignal.timeout(10_000),headers:{...client.headers,'Content-Type':'image/png','X-File-Name':'pixel.png','Idempotency-Key':randomUUID(),...headers}});
+  const result=once(req,'response').then(async ([response])=>{
+    const parts=[];
+    for await (const part of response) parts.push(part);
+    return {status:response.statusCode,data:Buffer.concat(parts)};
+  }).finally(()=>req.destroy());
   return {req,result};
+}
+
+// Start one request at a time so the next server request belongs to this client.
+// The server must actually be receiving the body before we interrupt or probe capacity.
+async function partialUpload(f,headers={}) {
+  const started=Promise.withResolvers();
+  f.server.once('request',incoming=>{
+    incoming.once('data',()=>started.resolve(incoming));
+  });
+  const upload=rawRequest(f,f.admin,f.path,headers);
+  upload.req.write(png().subarray(0,8));
+  const incoming=await Promise.race([started.promise,upload.result.then(({status})=>{
+    throw new Error('Upload finished before the first chunk: '+status);
+  })]);
+  return {...upload,incoming};
 }
 
 test('valid PNG/JPEG/WebP/PDF preserve exact bytes, metadata/count and separate-process restart, plus safe range/HEAD/PDF/download headers',async t => {
@@ -194,24 +212,40 @@ test('lost-response upload intent replays once with matching bytes/name and reje
   assert.equal((await f.admin.upload(f.path,examples[0],key)).status,404);
 });
 
-test('chunked receive limit, interrupted transfer and concurrent buffer limit leave no completed row',async t => {
+test('chunked body one byte over the limit returns 413 without storing a row',async t => {
   const f=await fixture(t);
-  const oversized=rawRequest(f,f.admin);
-  const chunk=Buffer.alloc(1_000_000);
-  for(let index=0;index<21;index++) oversized.req.write(chunk);
-  oversized.req.end();
-  assert.equal((await oversized.result).status,413);
-  const interrupted=rawRequest(f,f.admin, f.path,{'Content-Length':png().length});
-  interrupted.req.write(png().subarray(0,20));
-  await new Promise(resolveTick => setTimeout(resolveTick,20));interrupted.req.destroy();
-  await f.admin.call(f.path);
+  const {req,result}=rawRequest(f,f.admin);
+  // Avoid writing more data after the server can already reject the request.
+  req.write(Buffer.alloc(MAX_FILE_BYTES));
+  req.end(Buffer.alloc(1));
+  const response=await result;
+  assert.equal(response.status,413);
+  assert.equal(JSON.parse(response.data).error.code,'FILE_TOO_LARGE');
   assert.equal(f.db.prepare('SELECT count(*) AS n FROM attachments').get().n,0);
-  const first=rawRequest(f,f.admin),second=rawRequest(f,f.admin);
-  first.req.write(png().subarray(0,8));second.req.write(png().subarray(0,8));
-  await new Promise(resolveTick => setTimeout(resolveTick,30));
-  const busy=await f.admin.upload(f.path);assert.equal(busy.status,429);assert.equal(busy.data.error.code,'UPLOAD_BUSY');
-  first.req.end(png().subarray(8));second.req.end(png().subarray(8));
-  assert.equal((await first.result).status,201);assert.equal((await second.result).status,201);
+});
+
+test('interrupted transfer releases capacity and two partial uploads reject a third',async t => {
+  const f=await fixture(t);
+  const interrupted=await partialUpload(f,{'Content-Length':png().length});
+  const aborted=once(interrupted.incoming,'aborted',{signal:AbortSignal.timeout(5000)});
+  const reset=assert.rejects(interrupted.result,{code:'ECONNRESET'});
+  interrupted.req.destroy();
+  await Promise.all([aborted,reset]);
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM attachments').get().n,0);
+
+  const first=await partialUpload(f);
+  const second=await partialUpload(f);
+  try {
+    const busy=await f.admin.upload(f.path);
+    assert.equal(busy.status,429);
+    assert.equal(busy.data.error.code,'UPLOAD_BUSY');
+    first.req.end(png().subarray(8));
+    second.req.end(png().subarray(8));
+    assert.deepEqual((await Promise.all([first.result,second.result])).map(r=>r.status),[201,201]);
+  } finally {
+    first.req.destroy();
+    second.req.destroy();
+  }
   assert.equal((await f.admin.call(f.path)).data.attachments.length,2);
 });
 

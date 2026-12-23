@@ -176,11 +176,25 @@
       ? '' : esc(event.actor?.displayName || '이전 동행자') + ' · ';
     return `<li data-history-id="${esc(event.id)}"${unread ? ' class="unread"' : ''}><span class="history-symbol ${booking ? 'history-booking' : member ? 'history-member' : ''}">${icon(symbol)}</span><div class="history-details"><strong>${unread ? '<span class="new-label">새 변경</span>' : ''}${esc(label)}</strong><p class="history-what">${esc(historyActions[event.eventCode] || '공동 정보 변경')}${fields.length ? ' · ' + esc(fields.join(', ')) : ''}</p><p class="history-by">${by}${time}</p></div></li>`;
   }
+  function shiftDay(day,delta) {
+    const date=new Date(day+'T12:00:00Z');date.setUTCDate(date.getUTCDate()+delta);
+    const value=date.toISOString().slice(0,10);return /^\d{4}-\d{2}-\d{2}$/.test(value)&&!value.startsWith('0000')?value:null;
+  }
+
+  function taskDueLabel(day,today) {
+    if (day<today) return '기한 지남';
+    if (day===today) return '오늘 마감';
+    if (day===shiftDay(today,1)) return '내일 마감';
+    return prettyDate(day)+' 마감';
+  }
+
   globalThis.YeomoaPresentation = Object.freeze({
     icon,
     esc,
     departure,
     localToday,
+    shiftDay,
+    taskDueLabel,
     prettyDate,
     tripDates,
     upcomingReservations,

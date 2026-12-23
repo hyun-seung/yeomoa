@@ -9,7 +9,7 @@ export default defineConfig({
   testDir: './tests/browser',
   forbidOnly: true,
   workers: 1,
-  reporter: 'list',
+  reporter: process.env.GITHUB_ACTIONS === 'true' ? [['list'], ['github']] : 'list',
   use: { baseURL, locale: 'ko-KR', serviceWorkers: 'block' },
   projects: [
     { name: 'desktop', use: { viewport: { width: 1440, height: 900 } } },

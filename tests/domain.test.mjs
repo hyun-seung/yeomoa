@@ -35,7 +35,7 @@ test('completion excludes N/A and stays finite when there is no denominator', ()
   assert.deepEqual(completion([{status:'done'},{status:'na'}]), {done:1,total:1,percent:100});
 });
 
-const {historyRow, tripDates, departure} = vm.runInNewContext(
+const {historyRow, tripDates, departure, shiftDay, taskDueLabel} = vm.runInNewContext(
   readFileSync(new URL('../public/presentation.js', import.meta.url),'utf8') + '\nYeomoaPresentation'
 );
 
@@ -69,4 +69,13 @@ test('history escapes user strings and keeps unknown labels and invalid instants
   assert.doesNotMatch(row,/<img|<script|alert\(1\).*<\/script>/);
   assert.match(row,/&lt;img/);assert.match(row,/공동 정보 변경 · 예약 상태, 기타 변경/);assert.match(row,/시각 확인 불가/);
   assert.match(historyRow({subject:{kind:'reservation',labelState:'unavailable',label:payload}}),/확인할 수 없는 예약/);
+});
+
+test('preparation and reminder dates share leap-day, year and supported range boundaries', () => {
+  assert.equal(shiftDay('2028-03-01', -1), '2028-02-29');
+  assert.equal(shiftDay('0001-01-01', -1), null);
+  assert.equal(shiftDay('9999-12-31', 1), null);
+  assert.equal(taskDueLabel('2028-01-01','2027-12-31'), '내일 마감');
+  assert.equal(taskDueLabel('2028-02-29','2028-02-29'), '오늘 마감');
+  assert.equal(taskDueLabel('2028-02-29','2028-03-01'), '기한 지남');
 });

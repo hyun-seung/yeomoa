@@ -1,5 +1,4 @@
-const { icon, esc, departure, localToday, prettyDate, tripDates, upcomingReservations, historyRow } = globalThis.YeomoaPresentation;
-const statusNames = {todo:'할 일', progress:'진행 중', done:'완료', na:'해당 없음'};
+const { icon, esc, departure, localToday, shiftDay, prettyDate, tripDates, upcomingReservations, historyRow } = globalThis.YeomoaPresentation;
 const roleNames = {admin:'관리자', editor:'편집자', viewer:'열람자'};
 const bookingNames = {pending:'예약 대기',confirmed:'예약 확정',cancelled:'예약 취소'};
 const paymentNames = {unpaid:'미결제',paid:'결제 완료','on-arrival':'현장 결제',refunded:'환불 완료'};
@@ -121,8 +120,7 @@ function clearIdentity(purge=true) {
   exitDialog=null;
   state.historyEnabled=false;
   state.changeAlerts=false;
-  reminderLead=null;
-  deadlineDays=null;
+  reminders.reset();
   state.invitationManagementEnabled=false;
   pendingPlaceWrites.clear(); placeFilter='all'; placeSearch=''; placesTrip=null;
   pendingItineraryWrites.clear();selectedDay='';routeMode='auto';itineraryTrip=null;
@@ -166,128 +164,8 @@ function renderShell() {
   if (!trip) setReminders(null);
 }
 
-const reminderOptions = new Map([[10,'10분 전'],[30,'30분 전'],[60,'1시간 전'],[180,'3시간 전'],[0,'끄기']]);
-const reminderKey = () => 'yeomoa-reminder-lead:' + state.user.id;
-const deadlineOptions = new Map([[1,'1일 전'],[3,'3일 전'],[0,'끄기']]);
-const deadlineKey = () => 'yeomoa-deadline-days:' + state.user.id;
-let deadlineDays = null;
-let reminderLead = null;
-let reminderWindow;
-
-function storedChoice(key, options, fallback) {
-  try {
-    const value = localStorage.getItem(key);
-    if (value !== null && options.has(Number(value))) return Number(value);
-  } catch {}
-  return fallback;
-}
-
-function setReminders(data) {
-  if (!data && !reminderWindow) return;
-  reminderWindow = Array.isArray(data?.items) ? {...data, received:performance.now()} : null;
-  if (reminderWindow) {
-    reminderLead ??= storedChoice(reminderKey(),reminderOptions,30);
-    deadlineDays ??= storedChoice(deadlineKey(),deadlineOptions,1);
-  }
-  renderReminders();
-}
-
-function reminderSettings() {
-  if (!reminderWindow) return '';
-  const options = [...reminderOptions].map(([value,label]) =>
-    `<option value="${value}" ${value === reminderLead ? 'selected' : ''}>${label}</option>`).join('');
-  return `<div class="reminder-settings">
-    <div><label for="reminder-lead">${icon('clock')} 일정 리마인더</label>
-      <p id="reminder-help">이 브라우저에서 여행을 열어 두면 다가오는 일정과 예약을 알려드려요.</p></div>
-    <select id="reminder-lead" aria-describedby="reminder-help">${options}</select>
-  </div>`;
-}
-
-function deadlineSettings() {
-  if (!reminderWindow?.taskDeadlines) return '';
-  const options = [...deadlineOptions].map(([value,label]) =>
-    `<option value="${value}" ${value===deadlineDays?'selected':''}>${label}</option>`).join('');
-  return `<div class="reminder-settings">
-    <div><label for="deadline-days">${icon('bell')} 마감 알림</label>
-    <p id="deadline-help">이 브라우저에서 여행을 열면 준비 마감일과 예약 취소 기한을 함께 알려드려요.</p></div>
-    <select id="deadline-days" aria-describedby="deadline-help">${options}</select>
-  </div>`;
-}
-
-function taskDueLabel(day,today) {
-  if (day<today) return '기한 지남';
-  if (day===today) return '오늘 마감';
-  if (day===shiftDay(today,1)) return '내일 마감';
-  return prettyDate(day)+' 마감';
-}
-
-function deadlineLinks(now) {
-  if (!deadlineDays || !reminderWindow?.taskDeadlines) return [];
-  const cancellations = reminderWindow.cancelDeadlines.filter(item =>
-    item.at>now && item.at<=now+deadlineDays*86400000);
-  const today = localToday();
-  const last = shiftDay(today,deadlineDays);
-  const tasks = reminderWindow.taskDeadlines.filter(task=>task.dueDate<=last);
-  // Keep current tasks ahead of a backlog, and show the most recent overdue dates first.
-  const ordered = [...tasks.filter(task=>task.dueDate>=today), ...tasks.filter(task=>task.dueDate<today).reverse()];
-  // Compare calendar days on this device without inventing an hour for a task.
-  // Stable sorting leaves timed cutoffs first on the same day.
-  const links = cancellations.map(item=>{
-    const date = new Date(item.at);
-    const day = date.getFullYear()*10000 + (date.getMonth()+1)*100 + date.getDate();
-    return {day,html:reminderLink(item,now)};
-  });
-  for (const task of ordered.slice(0,5)) {
-    const day = task.dueDate<today ? Number.MAX_SAFE_INTEGER : Number(task.dueDate.replaceAll('-',''));
-    const html = `<a class="reminder-link" data-edge="task" href="${tripHref('prep')}/${encodeURIComponent(task.id)}">
-      <span>${icon('prep')}${taskDueLabel(task.dueDate,today)}</span>
-      <div><strong>${esc(task.name)}</strong>
-      <small>준비 · ${esc(task.dueDate)}까지${task.scope==='private'?' · 나만 보기':''}</small></div>
-      ${icon('right')}</a>`;
-    links.push({day,html});
-  }
-  return links.sort((a,b)=>a.day-b.day).map(link=>link.html);
-}
-
-function reminderLink(item,now) {
-  const plan = item.kind === 'plan';
-  const href = tripHref(plan ? 'schedule' : 'bookings') + '/' + encodeURIComponent(item.id);
-  const labels = item.kind === 'stay' ? ['체크인','체크아웃'] :
-    ['flight','transport'].includes(item.kind) ? ['출발','도착'] : ['시작','종료'];
-  const label = item.edge==='cancel' ? '취소 기한' : plan ? '일정' : labels[item.edge === 'start' ? 0 : 1];
-  const minutes = Math.ceil((item.at - now) / 60000);
-  const time = minutes < 60 ? minutes+'분' : Math.floor(minutes/60)+'시간'+(minutes%60 ? ' '+minutes%60+'분' : '');
-  return `<a class="reminder-link" data-edge="${esc(item.edge)}" href="${href}">
-    <span>${icon('clock')}${time} 후</span>
-    <div><strong>${esc(item.title)} · ${label}</strong>
-    <small>${esc(item.local.slice(5).replace('T',' '))} 현지 · ${esc(item.zone)}</small></div>
-    ${icon('right')}</a>`;
-}
-
-function renderReminders() {
-  const active = reminderWindow && state.trip && navigator.onLine;
-  const now = active && reminderWindow.checkedAt + (performance.now() - reminderWindow.received);
-  const items = active && reminderLead
-    ? reminderWindow.items.filter(item => item.at > now && item.at <= now + reminderLead * 60000) : [];
-  renderReminderPanel('#reminders','다가오는 일정',items.map(item=>reminderLink(item,now)));
-  renderReminderPanel('#deadlines','마감 알림',active ? deadlineLinks(now) : []);
-}
-
-function renderReminderPanel(selector,title,links) {
-  const panel = document.querySelector(selector);
-  if (!panel) return;
-  panel.hidden = !links.length;
-  if (!links.length) {panel.textContent='';return;}
-  const expanded = panel.querySelector('details')?.open;
-  const focused = panel.contains(document.activeElement) && document.activeElement;
-  panel.innerHTML = links[0] + (links.length > 1
-    ? `<details ${expanded?'open':''}><summary>${title} ${links.length-1}건 더 보기</summary>${links.slice(1).join('')}</details>` : '');
-  if (focused) {
-    const same = [...panel.querySelectorAll('a')].find(link =>
-      link.href === focused.href && link.dataset.edge === focused.dataset.edge);
-    (same || panel.querySelector('summary') || panel.querySelector('a')).focus({preventScroll:true});
-  }
-}
+const reminders = globalThis.createYeomoaReminders({state, tripHref, toast});
+const {setReminders, renderReminders, reminderSettings, deadlineSettings} = reminders;
 
 function renderAlerts() {
   let bell=document.querySelector('#trip-alerts');
@@ -593,22 +471,6 @@ function ticket() {
     ${ready?`<button type="button" data-action="people" class="party"><span class="avatars" aria-hidden="true">${state.members.slice(0,3).map((m,i)=>`<span class="avatar a${i}">${esc(Array.from(m.displayName)[0])}</span>`).join('')}</span><span>동행 ${state.members.length}명</span>${icon('right')}</button>`:resourceMessage('members','동행')}
     </div><div class="stub"><div class="air" aria-hidden="true"><i></i>${icon('plane')}<i></i></div><div class="until">${d.label}</div><strong style="--count-length:${String(typeof d.number==='number'?d.detail:d.number).length}">${typeof d.number==='number'?d.detail:d.number}</strong><div class="barcode" aria-hidden="true"></div><div class="code">${trip.startDate?trip.startDate.replaceAll('-','.'):'날짜 미정'}</div></div></section>`;
 }
-function progressBlock() {
-  const p=state.completion;
-  return `<div class="progress"><b>${p.done}<span> / ${p.total} 완료</span></b><progress aria-label="준비 완료율 · 내가 볼 수 있는 항목 기준" value="${p.percent}" max="100"></progress><strong>${p.percent}%</strong></div>`;
-}
-function taskRow(task,editable) {
-  const owner=state.members.find(m=>m.id===task.assigneeId);
-  const day=task.dueDate, today=localToday();
-  let due='';
-  if (day && !['done','na'].includes(task.status)) {
-    const urgent=day<=shiftDay(today,1);
-    const label=urgent ? (day<today ? day+' · ' : '')+taskDueLabel(day,today) : Number(day.slice(5,7))+'.'+Number(day.slice(8))+'까지';
-    due=`<time datetime="${day}" class="${urgent?'tag peach':''}">${label}</time>`;
-  }
-  const body=`<span>${esc(task.name)}</span>${task.scope==='private'?`<span role="img" aria-label="나만 보기">${icon('lock')}</span>`:''}${task.status==='progress'?'<span class="tag blue">진행 중</span>':task.status==='na'?'<span class="tag">해당 없음</span>':''}${showOwners&&owner?`<span class="tag owner-tag">${esc(owner.displayName)} 담당</span>`:''}<i></i>${due}`;
-  return `<li tabindex="-1" id="task-${task.id}" class="task ${task.status==='done'?'done':''}"><button class="tick" type="button" data-action="toggle-task" data-id="${task.id}" aria-label="${esc(task.name)} · ${task.status==='done'?'할 일로 바꾸기':'완료로 바꾸기'}" aria-pressed="${task.status==='done'}" ${!canWrite()||task.status==='na'?'disabled':''}><span>${task.status==='done'?icon('check'):task.status==='na'?'–':''}</span></button>${canWrite()?`<button class="task-name" type="button" data-action="edit-task" data-id="${task.id}">${body}</button>`:`<div class="task-name">${body}</div>`}</li>`;
-}
 const section=(key,title,count='')=>`<div class="section"><h2>${icon(key)}${title}${count!==''?`<span>${count}</span>`:''}</h2><a href="${tripHref(key)}" aria-label="${title} 전체 보기">전체 보기 ${icon('right')}</a></div>`;
 function bookingRow(item) {
   const type={flight:'plane',stay:'stay',transport:'train',tour:'pin',other:'bookings'}[item.type];
@@ -630,7 +492,7 @@ function renderTrip() {
   const tasks=prep?state.tasks.filter(t=>filter==='all'||t.status===filter):state.tasks.slice(0,5);
   const ready=state.resources.tasks?.status==='ready';
   const readOnly=!canWrite()?'<p class="notice">열람 권한으로 보고 있어요. 여행과 공동 정보는 변경할 수 없어요.</p>':'';
-  const taskList=resourceMessage('tasks','준비')+(ready?(tasks.length?`<ul class="tasks">${tasks.map(t=>taskRow(t,true)).join('')}</ul>`:empty(state.tasks.length?'이 상태의 항목은 없어요.':'준비할 일을 추가해 보세요.','담당자를 정하지 않아도 추가할 수 있어요.')):'');
+  const taskList=resourceMessage('tasks','준비')+(ready?(tasks.length?`<ul class="tasks">${tasks.map(t=>taskRow(t,showOwners)).join('')}</ul>`:empty(state.tasks.length?'이 상태의 항목은 없어요.':'준비할 일을 추가해 보세요.','담당자를 정하지 않아도 추가할 수 있어요.')):'');
   const templates=ready && canWrite() && state.resources.tasks.templates?.length ? button('task-templates',icon('prep')+'템플릿','secondary') : '';
   if(prep) {
     content.innerHTML=heading('', '출발 전 할 일','필요한 것만 적고, 끝낸 일은 체크하세요.',canWrite()?`<div class="prep-actions">${templates}${button('add-task',icon('plus')+'할 일 추가')}</div>`:'')+readOnly+deadlineSettings()+`<section class="panel focus">${ready?progressBlock():''}<div class="prep-toolbar"><div class="filter-row" aria-label="준비 상태 필터">${[['all','전체'],...Object.entries(statusNames)].map(([value,label])=>`<button class="chip" type="button" data-action="filter" data-value="${value}" aria-pressed="${filter===value}">${label}</button>`).join('')}</div><button class="secondary" type="button" data-action="owners" aria-pressed="${showOwners}">${icon('people')}담당 ${showOwners?'숨기기':'보기'}</button></div>${resourceMessage('members','동행')}${taskList}<p class="hint">내가 볼 수 있는 항목 기준 · ‘해당 없음’은 준비율에서 제외해요. 나만 보기 항목은 작성자만 볼 수 있어요.</p></section>`;
@@ -746,10 +608,6 @@ function restoreItineraryWrites() {
       if(/^[a-zA-Z0-9-]+$/.test(trip)&&typeof request.path==='string'&&request.path.startsWith(itineraryPath(trip))&&/^(?:\/[a-zA-Z0-9-]+)?$/.test(request.path.slice(itineraryPath(trip).length))&&['POST','PUT','DELETE'].includes(request.method)&&typeof request.key==='string'&&request.body&&request.draft)pendingItineraryWrites.set(trip,request);
     }
   } catch { /* Browser storage is never treated as current server data. */ }
-}
-function shiftDay(day,delta) {
-  const date=new Date(day+'T12:00:00Z');date.setUTCDate(date.getUTCDate()+delta);
-  const value=date.toISOString().slice(0,10);return /^\d{4}-\d{2}-\d{2}$/.test(value)&&!value.startsWith('0000')?value:null;
 }
 function itineraryDays() {
   return [...new Set([...state.itinerary.entries.map(row=>row.day),...state.itinerary.reservations.flatMap(row=>[row.startLocal?.slice(0,10),row.endLocal?.slice(0,10)]).filter(Boolean)])].sort();
@@ -897,7 +755,7 @@ function showReservationForm(editing=false) {
   const item=editing ? state.reservation : {};
   const select=(name,values,value) => `<select name="${name}">${Object.entries(values).map(([key,label]) => `<option value="${key}" ${key===value ? 'selected' : ''}>${label}</option>`).join('')}</select>`;
   const field=(label,name,type='text',max=100) => `<label>${label}<input name="${name}" type="${type}" ${type==='text' ? `maxlength="${max}"` : ''} value="${esc(item[name])}" ${name==='amount' ? 'inputmode="decimal"' : ''}></label>`;
-  const cutoff = reminderWindow?.cancelDeadlines || Object.hasOwn(item,'cancelByLocal')
+  const cutoff = reminders.hasCancellations() || Object.hasOwn(item,'cancelByLocal')
     ? `<details class="extra-options cancel-options" ${item.cancelByLocal?'open':''}>
         <summary>취소 기한 <span>선택 · 마감 알림</span></summary>
         <div class="extra-fields">
@@ -1212,73 +1070,11 @@ function showTripForm(editing = false) {
   showDialog(editing ? '여행 정보 수정' : '다음 여행을 시작해요.', `<p>이름과 목적지만 정하면 돼요. 날짜는 나중에 넣어도 괜찮아요.</p><form id="trip-form" data-trip-id="${trip?.id || ''}" data-version="${trip?.version || ''}"><div class="form-fields"><label>여행 이름<input name="name" required maxlength="60" value="${esc(trip?.name)}" autocomplete="off"></label><label>국가·도시<input name="destination" required maxlength="60" value="${esc(trip?.destination)}" autocomplete="off"></label><label class="check-label"><input type="checkbox" name="undecided" ${!trip?.startDate ? 'checked' : ''}>날짜는 아직 미정이에요</label><div class="date-fields" ${!trip?.startDate ? 'hidden' : ''}><label>시작일<input type="date" name="startDate" value="${trip?.startDate || ''}" ${!trip?.startDate ? 'disabled' : 'required'}></label><label>종료일<input type="date" name="endDate" value="${trip?.endDate || ''}" ${!trip?.startDate ? 'disabled' : 'required'}></label></div></div>${formEnd(editing ? '수정 저장' : '여행 만들기')}</form>`);
 }
 
-function syncTemplateSubmit(form) {
-  const count=form.querySelectorAll('[name=item]:checked').length;
-  const total=form.querySelectorAll('[name=item]:not([data-existing])').length;
-  const submit=form.querySelector('[type=submit]');
-  submit.disabled=!count || !canWrite() || form.dataset.busy==='true' || form.dataset.stale==='true';
-  submit.textContent=count ? count+'개 추가하기' : '항목을 선택해 주세요';
-  form.querySelector('output').textContent=total ? count+' / '+total+'개 선택' : '모두 추가된 항목이에요';
-  const toggle=form.querySelector('.template-toggle');
-  toggle.hidden=!total;
-  toggle.textContent=count===total?'전체 해제':'전체 선택';
-}
-
-function showTaskTemplates() {
-  const catalog=state.resources.tasks?.templates;
-  if (!canWrite() || !catalog?.length) return;
-  const {id,startDate}=state.trip;
-  const canDate=startDate && shiftDay(startDate,-Math.max(...catalog.flatMap(t=>t.items.map(item=>item.daysBefore))));
-  showDialog('준비 템플릿',`<p>필요한 일만 고르세요. 이미 있는 항목은 건너뛰어요.</p>
-    <form id="template-form" data-trip-id="${id}">
-      <div class="template-types" role="radiogroup" aria-label="여행 유형">
-        ${catalog.map((t,i)=>`<label><input type="radio" name="preset" value="${esc(t.id)}" ${i?'':'checked'}>${esc(t.title)}</label>`).join('')}
-      </div>
-      <label class="template-scope">공유 범위<select name="scope"><option value="shared">동행과 함께</option><option value="private">나만 보기</option></select></label>
-      <label class="template-date"><input type="checkbox" name="dates" ${canDate?'':'disabled'}>
-        ${canDate?'출발일 기준 마감일 넣기':'출발일 기준 마감일을 사용할 수 없어요'}</label>
-      <small>${canDate?'출발 '+prettyDate(startDate,true)+' · 추가한 마감일은 출발일을 바꿔도 유지돼요.':'여행 날짜를 정한 뒤 마감일을 넣을 수 있어요.'}</small>
-      <div class="template-tools"><output aria-live="polite"></output><button class="template-toggle" type="button"></button></div>
-      <div class="template-list"></div>
-      <div class="template-footer"><p role="alert" class="form-error"></p><button type="submit" class="primary"></button></div>
-    </form>`);
-  const form=dialog.querySelector('#template-form');
-  const list=form.querySelector('.template-list');
-  const {preset,scope,dates}=form.elements;
-  const excluded=new Set();
-  function preview() {
-    const existing=new Set(state.tasks.filter(t=>t.scope===scope.value).map(t=>t.name));
-    const template=catalog.find(t=>t.id===preset.value);
-    list.innerHTML=template.items.map(({name,daysBefore})=>{
-      const skip=existing.has(name);
-      const due=dates.checked ? shiftDay(startDate,-daysBefore) : null;
-      return `<label><input type="checkbox" name="item" value="${esc(name)}" ${skip?'disabled data-existing':excluded.has(name)?'':'checked'}>
-        <span>${esc(name)}</span>${skip?'<small>이미 있음</small>':due?`<time datetime="${due}">${due.slice(5).replace('-','.')}</time>`:''}</label>`;
-    }).join('');
-    list.scrollTop=0;
-    syncTemplateSubmit(form);
-  }
-  function choose(input) {
-    if (input.checked) excluded.delete(input.value);
-    else excluded.add(input.value);
-  }
-  form.addEventListener('change',({target})=>{
-    if(target.name==='item') {choose(target);syncTemplateSubmit(form);}
-    else preview();
-  });
-  form.querySelector('.template-toggle').onclick=()=>{
-    const select=!!list.querySelector('input:enabled:not(:checked)');
-    list.querySelectorAll('input:enabled').forEach(input=>{input.checked=select;choose(input);});
-    syncTemplateSubmit(form);
-  };
-  form.onsubmit=event=>{
-    event.preventDefault();
-    if (form.querySelector('[type=submit]').disabled || state.trip?.id!==id || !canWrite()) return;
-    void saveTemplate(form,{template:preset.value,scope:scope.value,startDate:dates.checked?startDate:null,
-      names:new FormData(form).getAll('item')});
-  };
-  preview();
-}
+const {
+  statusNames, progressBlock, taskRow, showTaskForm, taskBody, showTaskTemplates, syncTemplateSubmit,
+} = globalThis.createYeomoaPreparation({
+  state, dialog, canWrite, roleNames, button, formEnd, showDialog, toast, saveTemplate,
+});
 
 async function saveTemplate(form,body) {
   const id=form.dataset.tripId, identity=identityId;
@@ -1310,13 +1106,6 @@ async function saveTemplate(form,body) {
     } else errorBox.textContent=error.message;
     setBusy(form,false);
   }
-}
-
-function showTaskForm(taskId, nextStatus) {
-  if(state.resources.members?.status!=='ready'){toast('동행 정보를 다시 불러온 뒤 준비를 수정해 주세요.');return;}
-  const task = state.tasks.find(task => task.id === taskId);
-  showDialog(task ? '준비 항목 수정' : '어떤 준비가 필요한가요?', `<p>준비할 일만 적으면 돼요. 담당자 지정은 선택이에요.</p><form id="task-form" data-trip-id="${state.trip.id}" data-task-id="${task?.id || ''}" data-version="${task?.version || ''}"><div class="form-fields"><label>준비할 일<input name="name" required maxlength="100" value="${esc(task?.name)}"></label><div class="date-fields"><label>상태<select name="status">${Object.entries(statusNames).map(([value,label]) => `<option value="${value}" ${value === (nextStatus || task?.status || 'todo') ? 'selected' : ''}>${label}</option>`).join('')}</select></label><label>기한 · 선택<input type="date" name="dueDate" value="${task?.dueDate || ''}"></label></div><details class="extra-options"><summary>추가 옵션 <span>담당·공유 범위</span></summary><div class="extra-fields"><label>담당자 · 선택<select name="assigneeId"><option value="">지정 안 함</option>${state.members.map(member => `<option value="${member.id}" ${member.id === task?.assigneeId ? 'selected' : ''}>${esc(member.displayName)} · ${roleNames[member.role]}</option>`).join('')}</select></label><label>공유 범위<select name="scope" ${task && task.creatorId !== state.user.id ? 'disabled' : ''}><option value="shared">공동</option><option value="private" ${task?.scope === 'private' ? 'selected' : ''}>나만 보기</option></select></label></div></details></div><p class="form-footnote">나만 보기 항목은 작성자만 볼 수 있어요. 담당을 지정해도 접근 권한은 생기지 않아요.</p>${task ? `<div class="delete-confirm" hidden><p>이 준비 항목을 삭제할까요?</p><button type="submit" class="secondary danger" name="operation" value="delete">삭제 확정</button>${button('cancel-delete','삭제 취소','secondary')}</div>` : ''}${formEnd(task ? '수정 저장' : '추가하기', task ? button('delete-task','삭제','text-link danger') : '')}</form>`);
-  if (nextStatus) document.querySelector('#task-form').requestSubmit();
 }
 
 function showPeople(selfVersion) {
@@ -2016,12 +1805,6 @@ function tripBody(form) {
     endDate:form.elements.undecided.checked ? null : form.elements.endDate.value,
     ...(form.dataset.tripId ? {version:Number(form.dataset.version)} : {})};
 }
-function taskBody(form) {
-  return {name:form.elements.name.value, status:form.elements.status.value, dueDate:form.elements.dueDate.value || null,
-    assigneeId:form.elements.assigneeId.value || null, scope:form.elements.scope.value,
-    ...(form.dataset.taskId ? {version:Number(form.dataset.version)} : {})};
-}
-
 async function saveDomainForm(form, operation) {
   if (form.dataset.conflict === 'true') { form.querySelector('.form-error').textContent = '최신 내용을 확인하고 다시 저장할 준비를 선택해 주세요.'; return; }
   const identity = identityId;
@@ -2188,16 +1971,7 @@ document.addEventListener('submit', event => {
   if (['invite-form','accept-form'].includes(form.id)) void submitInvite(form);
 });
 document.addEventListener('change', event => {
-  if (['reminder-lead','deadline-days'].includes(event.target.id) && state.user) {
-    const deadline = event.target.id==='deadline-days';
-    const value = Number(event.target.value);
-    if (deadline) deadlineDays=value;
-    else reminderLead=value;
-    renderReminders();
-    try { localStorage.setItem(deadline ? deadlineKey() : reminderKey(),String(value)); }
-    catch { toast('설정을 저장할 수 없어 이번 탭에만 적용했어요.'); }
-    return;
-  }
+  if (reminders.change(event.target)) return;
   if(event.target.matches('[data-route-mode]')) {
     routeMode=event.target.value;
     const old=event.target.closest('.day-route');

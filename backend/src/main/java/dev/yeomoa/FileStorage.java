@@ -70,12 +70,12 @@ public class FileStorage implements AutoCloseable {
     static DomainFailure unavailable() {return new DomainFailure(503,"STORAGE_UNAVAILABLE","자료 저장소를 확인할 수 없어요. 잠시 후 다시 시도해 주세요.");}
     void capacity(long additional) throws IOException {
         long usable=Files.getFileStore(root).getUsableSpace();
-        if(usable<minFree+additional)throw new DomainFailure(507,"STORAGE_FULL","저장 공간이 부족해요.");
+        if(usable<minFree+additional)throw DomainFailure.storageFull();
         long bytes=0;
         for(Path dir:List.of(objects,stages))try(var paths=Files.list(dir)) {
             for(Path p:paths.toList()) {if(Files.isSymbolicLink(p) || !Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS))throw fail();bytes=Math.addExact(bytes,Files.size(p));}
         }
-        if(bytes+additional>maxBytes+40_000_000L)throw new DomainFailure(507,"STORAGE_FULL","저장 공간이 부족해요.");
+        if(bytes+additional>maxBytes+40_000_000L)throw DomainFailure.storageFull();
     }
     record Staged(Path path,long size,String sha256) {}
     Staged receive(InputStream input,long declared) throws IOException {
@@ -86,11 +86,11 @@ public class FileStorage implements AutoCloseable {
             ScheduledFuture<?> close=deadlines.schedule(()->{try{input.close();}catch(IOException ignored){}},60,TimeUnit.SECONDS);
             try {
                 for(int n;(n=receiveRead(input,buffer,until))!=-1;) {
-                    if(System.nanoTime()>until)throw new DomainFailure(408,"UPLOAD_TIMEOUT","전송 시간이 초과되었어요. 같은 파일로 다시 시도해 주세요.");
+                    if(System.nanoTime()>until)throw DomainFailure.uploadTimeout();
                     size+=n;if(size>FileValidation.MAX)throw FileValidation.tooLarge();digest.update(buffer,0,n);ByteBuffer b=ByteBuffer.wrap(buffer,0,n);while(b.hasRemaining())out.write(b);
                 }
-                if(System.nanoTime()>until)throw new DomainFailure(408,"UPLOAD_TIMEOUT","전송 시간이 초과되었어요. 같은 파일로 다시 시도해 주세요.");
-                if(declared>=0 && size!=declared)throw new DomainFailure(400,"UPLOAD_INTERRUPTED","전송이 중단되었어요. 같은 파일로 다시 시도해 주세요.");
+                if(System.nanoTime()>until)throw DomainFailure.uploadTimeout();
+                if(declared>=0 && size!=declared)throw DomainFailure.uploadInterrupted();
                 out.force(true);complete=true;return new Staged(p,size,HexFormat.of().formatHex(digest.digest()));
             } finally {close.cancel(false);}
         } finally {if(!complete)Files.deleteIfExists(p);}
@@ -98,8 +98,8 @@ public class FileStorage implements AutoCloseable {
     int receiveRead(InputStream input,byte[] buffer,long until) throws IOException {
         try {return input.read(buffer);}
         catch(IOException e) {
-            if(System.nanoTime()>=until)throw new DomainFailure(408,"UPLOAD_TIMEOUT","전송 시간이 초과되었어요. 같은 파일로 다시 시도해 주세요.");
-            throw new DomainFailure(400,"UPLOAD_INTERRUPTED","전송이 중단되었어요. 같은 파일로 다시 시도해 주세요.");
+            if(System.nanoTime()>=until)throw DomainFailure.uploadTimeout();
+            throw DomainFailure.uploadInterrupted();
         }
     }
     String unusedKey() throws IOException {

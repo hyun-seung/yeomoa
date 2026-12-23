@@ -136,7 +136,7 @@ final class TripRoutes {
         }
         if (collection.equals("tasks")) {
             if (id == null) return tasks.list(trip, actor);
-            return Map.of("task", tasks.visible(tasks.get(trip, id, actor, "read", false, true)));
+            return tasks.detail(trip, id, actor);
         }
         throw DomainFailure.notFound();
     }
@@ -180,7 +180,7 @@ final class TripRoutes {
         // Check access before reading the body. Recheck inside the transaction, including on replay.
         boolean admin = "invitations".equals(collection) || "members".equals(collection);
         trips.member(trip, actor, admin ? "admin" : "write", false);
-        if ("tasks".equals(collection) && id != null) tasks.get(trip, id, actor, "write", true, false);
+        if ("tasks".equals(collection) && id != null) tasks.checkWriteAccess(trip, id, actor);
         Object raw = requests.body(request);
         if ("expenses".equals(collection) || "settlements".equals(collection)) {
             if (method.equals("POST") && id == null || method.equals("DELETE") && id != null
@@ -205,9 +205,9 @@ final class TripRoutes {
             if (method.equals("POST") && id == null || method.equals("PUT") && id != null) {
                 return mutations.mutate(session, key, method, path, raw, () -> {
                     trips.member(trip, actor, "write", false);
-                    if (id != null) tasks.get(trip, id, actor, "write", true, false);
+                    if (id != null) tasks.checkWriteAccess(trip, id, actor);
                 }, () -> {
-                    var input = tasks.input(raw, id != null);
+                    var input = PreparationRequests.task(raw, id != null);
                     tasks.authorize(trip, id, actor, input);
                     return id == null ? tasks.create(trip, actor, input) : tasks.update(trip, id, actor, input);
                 });

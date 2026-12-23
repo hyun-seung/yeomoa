@@ -10,6 +10,8 @@ const staticFiles = new Map([
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
   ['/index.html', ['public/index.html', 'text/html; charset=utf-8']],
   ['/presentation.js', ['public/presentation.js', 'text/javascript; charset=utf-8']],
+  ['/reminders.js', ['public/reminders.js', 'text/javascript; charset=utf-8']],
+  ['/preparation.js', ['public/preparation.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['public/app.js', 'text/javascript; charset=utf-8']],
   ['/offline.html', ['public/offline.html', 'text/html; charset=utf-8']],
   ['/offline.js', ['public/offline.js', 'text/javascript; charset=utf-8']],
@@ -18,6 +20,8 @@ const staticFiles = new Map([
   ['/sky.webp', ['public/sky.webp', 'image/webp']],
   ['/places.webp', ['public/places.webp', 'image/webp']],
   ['/app.css', ['public/app.css', 'text/css; charset=utf-8']],
+  ['/collaboration.css', ['public/collaboration.css', 'text/css; charset=utf-8']],
+  ['/planning.css', ['public/planning.css', 'text/css; charset=utf-8']],
   ['/assets/brand/yeomoa-icon.png', ['assets/brand/yeomoa-icon.png', 'image/png']],
 ]);
 

@@ -12,28 +12,24 @@ import java.util.concurrent.atomic.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.*;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.jdbc.core.JdbcTemplate;
 
-@SpringBootTest(classes={YeomoaApplication.class,ApiIntegrationTest.CommitFaultConfiguration.class},webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,properties={"yeomoa.storage.min-free-bytes=0"})
-class StorageRecoveryTest {
+@YeomoaIntegration
+class StorageRecoveryTest extends ApiTestSupport {
     @Test void pngParserUsesDeclaredRowsPassesAndSmallValidControls() throws Exception {
         Path file=Files.createTempFile("png-parser-",".png");
         try {
             for(int[] mode:new int[][]{{1,0},{2,0},{4,0},{8,0},{16,0},{8,2},{16,2},{1,3},{2,3},{4,3},{8,3},{8,4},{16,4},{8,6},{16,6}}) {
                 int samples=switch(mode[1]) {case 2->3;case 4->2;case 6->4;default->1;};
-                Files.write(file,ApiIntegrationTest.png(1,1,mode[0],mode[1],0,new byte[1+(samples*mode[0]+7)/8]));assertDoesNotThrow(()->FileValidation.validate(file,"image/png"));
+                Files.write(file,png(1,1,mode[0],mode[1],0,new byte[1+(samples*mode[0]+7)/8]));assertDoesNotThrow(()->FileValidation.validate(file,"image/png"));
             }
             // A 1x2 Adam7 grayscale image declares two two-byte rows in separate nonempty passes.
-            Files.write(file,ApiIntegrationTest.png(1,2,8,0,1,new byte[4]));assertDoesNotThrow(()->FileValidation.validate(file,"image/png"));
+            Files.write(file,png(1,2,8,0,1,new byte[4]));assertDoesNotThrow(()->FileValidation.validate(file,"image/png"));
             for(int size:List.of(0,1,2,3,5)) {
-                Files.write(file,ApiIntegrationTest.png(1,2,8,0,1,new byte[size]));assertEquals("INVALID_FILE",assertThrows(DomainFailure.class,()->FileValidation.validate(file,"image/png")).code);
+                Files.write(file,png(1,2,8,0,1,new byte[size]));assertEquals("INVALID_FILE",assertThrows(DomainFailure.class,()->FileValidation.validate(file,"image/png")).code);
             }
-            Files.write(file,ApiIntegrationTest.png(0xffffffffL,0xffffffffL,16,6,0,new byte[1]));assertThrows(DomainFailure.class,()->FileValidation.validate(file,"image/png"));
-            Files.write(file,ApiIntegrationTest.overflowPng());assertEquals("INVALID_FILE",assertThrows(DomainFailure.class,()->FileValidation.validate(file,"image/png")).code);
-            Files.write(file,ApiIntegrationTest.png(10_000,10_000,8,0,0,new byte[1]));assertThrows(DomainFailure.class,()->FileValidation.validate(file,"image/png"));
+            Files.write(file,png(0xffffffffL,0xffffffffL,16,6,0,new byte[1]));assertThrows(DomainFailure.class,()->FileValidation.validate(file,"image/png"));
+            Files.write(file,overflowPng());assertEquals("INVALID_FILE",assertThrows(DomainFailure.class,()->FileValidation.validate(file,"image/png")).code);
+            Files.write(file,png(10_000,10_000,8,0,0,new byte[1]));assertThrows(DomainFailure.class,()->FileValidation.validate(file,"image/png"));
         } finally {Files.deleteIfExists(file);}
     }
     public static class CorruptionProcess {
@@ -58,20 +54,12 @@ class StorageRecoveryTest {
             }
         }
     }
-    @LocalServerPort int port;
-    @Autowired JdbcTemplate db;
-    @Autowired AuthenticationService auth;
-    @Autowired FileStorage storage;
-    @Autowired MutationService mutations;
-    @Autowired PreparationService tasks;
-    ApiIntegrationTest f;
-    @BeforeEach void setup() throws Exception {f=new ApiIntegrationTest();f.port=port;f.db=db;f.auth=auth;f.storage=storage;f.mutations=mutations;f.tasks=tasks;f.reset();}
     @AfterEach void release() {storage.hook=p->{};}
-    record Fixture(ApiIntegrationTest.Client reader,ApiIntegrationTest.Client admin,String trip,String reservation,String path,String id,String key,byte[] bytes,String storageKey) {
+    record Fixture(Client reader,Client admin,String trip,String reservation,String path,String id,String key,byte[] bytes,String storageKey) {
         String content(){return path+"/"+id+"/content";}
     }
     Fixture fixture() throws Exception {
-        var admin=f.actor(null,null);String trip=f.trip(admin),reservation=f.reservation(admin,trip),path=f.path(trip,reservation);var reader=f.actor("editor",trip);
+        var admin=this.actor(null,null);String trip=this.trip(admin),reservation=this.reservation(admin,trip),path=this.path(trip,reservation);var reader=this.actor("editor",trip);
         byte[] bytes=Files.readAllBytes(Path.of("/fixtures/예약 확인.pdf"));String key=Sql.id();var r=reader.upload(path,bytes,key,"application/pdf","synthetic.pdf");assertEquals(201,r.status());String id=r.id("attachment");
         return new Fixture(reader,admin,trip,reservation,path,id,key,bytes,db.queryForObject("SELECT storage_key FROM attachments WHERE id=?",String.class,id));
     }
@@ -93,7 +81,7 @@ class StorageRecoveryTest {
         Fixture x=fixture();CountDownLatch held=new CountDownLatch(1),release=new CountDownLatch(1);AtomicBoolean once=new AtomicBoolean();
         storage.hook=p->{if(p.equals("beforeOpen") && once.compareAndSet(false,true)){held.countDown();await(release);}};
         try(ExecutorService pool=Executors.newVirtualThreadPerTaskExecutor()) {
-            Future<ApiIntegrationTest.Result> read=pool.submit(()->x.reader().call(method,x.content(),null,null,Map.of()));await(held);
+            Future<Result> read=pool.submit(()->x.reader().call(method,x.content(),null,null,Map.of()));await(held);
             Future<?> revoke=pool.submit(()->competingSql(x,kind));
             long until=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(600);boolean blocked=false;
             while(System.nanoTime()<until) {if(db.queryForObject("SELECT count(*) FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid))>0",Integer.class)>0){blocked=true;break;}Thread.onSpinWait();}
@@ -107,8 +95,8 @@ class StorageRecoveryTest {
         Fixture x=fixture();CountDownLatch held=new CountDownLatch(1),release=new CountDownLatch(1);AtomicBoolean once=new AtomicBoolean();
         storage.hook=p->{if(p.equals("beforeOpen") && once.compareAndSet(false,true)){held.countDown();await(release);}};
         try(ExecutorService pool=Executors.newVirtualThreadPerTaskExecutor()) {
-            Future<ApiIntegrationTest.Result> read=pool.submit(()->x.reader().get(x.content()));await(held);
-            Future<ApiIntegrationTest.Result> delete=pool.submit(()->x.admin().write("DELETE",x.path()+"/"+x.id(),Map.of("version",1)));
+            Future<Result> read=pool.submit(()->x.reader().get(x.content()));await(held);
+            Future<Result> delete=pool.submit(()->x.admin().write("DELETE",x.path()+"/"+x.id(),Map.of("version",1)));
             long until=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(600);boolean blocked=false;
             while(System.nanoTime()<until)if(db.queryForObject("SELECT count(*) FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid))>0",Integer.class)>0){blocked=true;break;}
             assertTrue(blocked);release.countDown();assertArrayEquals(x.bytes(),read.get().bytes());assertEquals(200,delete.get().status());assertFalse(Files.exists(storage.object(x.storageKey())));
@@ -118,7 +106,7 @@ class StorageRecoveryTest {
         Fixture x=fixture();CountDownLatch held=new CountDownLatch(1),release=new CountDownLatch(1);AtomicBoolean once=new AtomicBoolean();
         storage.hook=p->{if(p.equals("afterOpen") && once.compareAndSet(false,true)){held.countDown();await(release);}};
         try(ExecutorService pool=Executors.newVirtualThreadPerTaskExecutor()) {
-            Future<ApiIntegrationTest.Result> read=pool.submit(()->x.reader().call("GET",x.content(),null,null,Map.of("Range","bytes=0-7")));await(held);noReaderTransaction();
+            Future<Result> read=pool.submit(()->x.reader().call("GET",x.content(),null,null,Map.of("Range","bytes=0-7")));await(held);noReaderTransaction();
             if(kind.equals("delete"))assertEquals(200,x.admin().write("DELETE",x.path()+"/"+x.id(),Map.of("version",1)).status());else competingSql(x,kind);
             release.countDown();var r=read.get();assertEquals(206,r.status());assertArrayEquals(Arrays.copyOf(x.bytes(),8),r.bytes());
             if(!kind.equals("role"))assertEquals(kind.equals("session")?401:404,x.reader().get(x.content()).status());
@@ -128,7 +116,7 @@ class StorageRecoveryTest {
         Fixture x=fixture();CountDownLatch held=new CountDownLatch(1),release=new CountDownLatch(1);AtomicBoolean once=new AtomicBoolean();long opened=storage.openCount.get();
         storage.hook=p->{if(p.equals("beforeLocks") && once.compareAndSet(false,true)){held.countDown();await(release);}};
         try(ExecutorService pool=Executors.newVirtualThreadPerTaskExecutor()) {
-            Future<ApiIntegrationTest.Result> read=pool.submit(()->kind.equals("role")?x.reader().upload(x.path(),x.bytes(),x.key(),"application/pdf","synthetic.pdf"):x.reader().get(x.content()));await(held);
+            Future<Result> read=pool.submit(()->kind.equals("role")?x.reader().upload(x.path(),x.bytes(),x.key(),"application/pdf","synthetic.pdf"):x.reader().get(x.content()));await(held);
             if(kind.equals("delete"))db.update("UPDATE attachments SET state='deleted',name=NULL,mime=NULL,size=NULL,storage_key=NULL,sha256=NULL,version=version+1 WHERE id=?",x.id());else competingSql(x,kind);
             assertTrue(Files.exists(storage.object(x.storageKey())));release.countDown();assertEquals(kind.equals("session")?401:kind.equals("role")?403:404,read.get().status());assertEquals(opened,storage.openCount.get());
             if(!kind.equals("role"))for(String method:List.of("GET","HEAD"))assertEquals(kind.equals("session")?401:404,x.reader().call(method,x.content(),null,null,Map.of("Range","bytes=0-0")).status());
@@ -139,7 +127,7 @@ class StorageRecoveryTest {
         Fixture x=fixture();CountDownLatch held=new CountDownLatch(1),release=new CountDownLatch(1);AtomicBoolean once=new AtomicBoolean();
         storage.hook=p->{if(p.equals("beforeHash") && once.compareAndSet(false,true)){held.countDown();await(release);}};
         try(ExecutorService pool=Executors.newVirtualThreadPerTaskExecutor()) {
-            Future<ApiIntegrationTest.Result> replay=pool.submit(()->x.reader().upload(x.path(),x.bytes(),x.key(),"application/pdf","synthetic.pdf"));await(held);noReaderTransaction();
+            Future<Result> replay=pool.submit(()->x.reader().upload(x.path(),x.bytes(),x.key(),"application/pdf","synthetic.pdf"));await(held);noReaderTransaction();
             if(kind.equals("delete"))assertEquals(200,x.admin().write("DELETE",x.path()+"/"+x.id(),Map.of("version",1)).status());else competingSql(x,kind);
             release.countDown();assertEquals(kind.equals("delete")?410:kind.equals("session")?401:kind.equals("role")?403:404,replay.get().status());
         } finally {release.countDown();}
@@ -197,8 +185,8 @@ class StorageRecoveryTest {
         Fixture x=fixture();String password="synthetic-rotation-password";db.update("UPDATE users SET credential=? WHERE id=?",auth.passwords.encode(password),x.reader().id);String oldCookie=x.reader().cookie;
         CountDownLatch held=new CountDownLatch(1),release=new CountDownLatch(1);AtomicBoolean once=new AtomicBoolean();storage.hook=p->{if(p.equals("beforeOpen") && once.compareAndSet(false,true)){held.countDown();await(release);}};
         try(ExecutorService pool=Executors.newVirtualThreadPerTaskExecutor()) {
-            Future<ApiIntegrationTest.Result> read=pool.submit(()->x.reader().get(x.content()));await(held);
-            Future<ApiIntegrationTest.Result> change=pool.submit(()->kind.equals("logout")?x.reader().write("POST","/api/logout",Map.of()):x.reader().write("POST","/api/login",Map.of("username","u"+x.reader().id,"password",password)));
+            Future<Result> read=pool.submit(()->x.reader().get(x.content()));await(held);
+            Future<Result> change=pool.submit(()->kind.equals("logout")?x.reader().write("POST","/api/logout",Map.of()):x.reader().write("POST","/api/login",Map.of("username","u"+x.reader().id,"password",password)));
             long until=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(800);boolean blocked=false;while(System.nanoTime()<until)if(db.queryForObject("SELECT count(*) FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid))>0",Integer.class)>0){blocked=true;break;}
             assertTrue(blocked);release.countDown();assertArrayEquals(x.bytes(),read.get().bytes());assertEquals(200,change.get().status());assertEquals(401,x.reader().call("GET",x.content(),null,null,Map.of("Cookie",oldCookie)).status());
         } finally {release.countDown();}
@@ -206,11 +194,11 @@ class StorageRecoveryTest {
     @Test void heldDeliveryOwnsNoConnectionAndOpenedDescriptorSurvivesDelete() throws Exception {
         Fixture x=fixture();CountDownLatch held=new CountDownLatch(1),release=new CountDownLatch(1);AtomicBoolean once=new AtomicBoolean();storage.hook=p->{if(p.equals("beforeStream") && once.compareAndSet(false,true)){held.countDown();await(release);}};
         try(ExecutorService pool=Executors.newVirtualThreadPerTaskExecutor()) {
-            Future<ApiIntegrationTest.Result> read=pool.submit(()->x.reader().get(x.content()));await(held);noReaderTransaction();assertEquals(200,x.admin().write("DELETE",x.path()+"/"+x.id(),Map.of("version",1)).status());noReaderTransaction();release.countDown();assertArrayEquals(x.bytes(),read.get().bytes());assertEquals(404,x.reader().get(x.content()).status());
+            Future<Result> read=pool.submit(()->x.reader().get(x.content()));await(held);noReaderTransaction();assertEquals(200,x.admin().write("DELETE",x.path()+"/"+x.id(),Map.of("version",1)).status());noReaderTransaction();release.countDown();assertArrayEquals(x.bytes(),read.get().bytes());assertEquals(404,x.reader().get(x.content()).status());
         } finally {release.countDown();}
     }
     @Test void realCommitWithLostAcknowledgementRetainsBytesAndRetriesWithoutDuplication() throws Exception {
-        Fixture x=fixture();String key=Sql.id();AtomicBoolean once=new AtomicBoolean();storage.hook=p->{if(p.equals("beforeCommit") && once.compareAndSet(false,true))ApiIntegrationTest.CommitFaults.acknowledgementLost.set(true);};
+        Fixture x=fixture();String key=Sql.id();AtomicBoolean once=new AtomicBoolean();storage.hook=p->{if(p.equals("beforeCommit") && once.compareAndSet(false,true))CommitFaults.acknowledgementLost.set(true);};
         assertEquals(500,x.reader().upload(x.path(),x.bytes(),key,"application/pdf","unknown-commit.pdf").status());
         assertEquals(1,db.queryForObject("SELECT count(*) FROM idempotency WHERE key=?",Integer.class,key));assertEquals(2,db.queryForObject("SELECT count(*) FROM attachments",Integer.class));
         String id=db.queryForObject("SELECT resource_id FROM idempotency WHERE key=?",String.class,key),object=db.queryForObject("SELECT storage_key FROM attachments WHERE id=?",String.class,id);assertArrayEquals(x.bytes(),Files.readAllBytes(storage.object(object)));

@@ -81,13 +81,25 @@ npm run verify
 
 [GitHub Actions](.github/workflows/ci.yml)는 push·PR·수동 실행 시 위 검사를 수행합니다. 운영 설정이나 Google 키를 사용하지 않습니다. 실행마다 전용 데이터베이스와 임시 저장소를 만들고 종료 시 해당 컨테이너와 자료를 정리합니다. 기존 개발·운영 DB를 연결하지 마세요. 브라우저 검사는 기기 실측과 구분합니다.
 
-`public/presentation.js`는 날짜 계산과 예약 요약, 변경 이력 표시를 담당합니다. `app.js`보다 먼저 불러오므로 비공개 서버에 반영할 때 [게이트웨이 경로 허용 목록](scripts/mac-mini/gateway.conf.in)도 먼저 갱신하세요.
+### 테스트를 추가할 때
+
+- Spring 통합 검사는 기능별 테스트 클래스에서 `@YeomoaIntegration`과 `ApiTestSupport`를 함께 사용합니다. 같은 Spring 컨텍스트가 파일 저장소의 잠금을 유지합니다. DB가 필요 없는 준비 규칙은 `PreparationDomainTest`에서 검사합니다.
+- Playwright의 여행 시나리오는 `template-helpers.mjs`에서 준비 템플릿을, 경비 시나리오는 `member-helpers.mjs`에서 동행 변경과 알림을 검사합니다. GitHub Actions에서는 실패 위치를 찾을 수 있도록 GitHub 리포터도 사용합니다.
+- Node 첨부 검사는 20,000,001바이트를 보내 수신 한도를 확인합니다. 중단·동시 전송 검사는 서버가 첫 데이터를 받거나 요청 중단을 감지한 뒤 다음 단계로 넘어갑니다.
+
+### 화면 파일 구성
+
+`public/presentation.js`는 날짜 계산과 예약 요약, 변경 이력 표시를 담당합니다. `reminders.js`는 일정·마감 알림과 사용자별 설정을, `preparation.js`는 준비 항목과 템플릿 선택 화면을 관리합니다. `app.js`가 이 모듈을 연결하고 저장 요청과 충돌 처리를 담당합니다.
+
+스타일은 `app.css` → `collaboration.css` → `planning.css` 순서로 적용합니다. 오프라인 열람에는 기존처럼 `app.css`만 필요합니다. 배포 전에는 [게이트웨이 경로 허용 목록](scripts/mac-mini/gateway.conf.in)에 새 JS와 CSS 네 경로를 먼저 반영하세요.
 
 ### 서버 요청 처리 구조
 
 `ApiController`가 인증과 경로 분기를 맡고, `TripRoutes`가 여행·준비·초대·동행 권한과 변경 이력을 처리합니다. 장소·일정·예약 및 첨부는 각각 `PlaceRoutes`·`ItineraryRoutes`·`ReservationRoutes`에서 처리합니다.
 
 `ApiRequests`·`ApiResponses`는 JSON 변환과 인증된 조회·응답을 담당합니다. `JsonRequestBody`는 기존 16KiB 제한과 요청 기한 아래 비동기 입력을 읽으며, `StaticAssets`는 정확한 공개 경로와 GET·HEAD만 허용합니다. 정적 자산의 바이트·MIME·스크립트 순서·선택 nonce와 JSON 제한·중단·권한 재검사는 Spring 통합 검사에 포함됩니다.
+
+준비 요청은 `PreparationRequests`가 검증해 `Task.Draft` 또는 `Selection`으로 변환합니다. `preparation` 패키지에는 공개 범위·완료율 규칙과 템플릿 목록, JDBC 쿼리를 모았습니다. `PreparationService`는 권한을 확인하고 응답 필드를 명시합니다. 공통 입력 검증과 SQL 도우미는 `Input`과 `Sql`, 반복되는 오류와 HTTP 응답 변환은 `DomainFailure`와 `ApiErrorAdvice`에서 관리합니다.
 
 ## 이전 Node 버전과 회귀 검사
 

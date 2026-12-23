@@ -35,4 +35,4 @@ Flyway V8의 `atlas_marks`는 사용자·여행·지점 조합으로 구분한�
 
 [지리 자료 원본과 출처](../../preview/atlas/README.md#지리-자료와-제한)는 Natural Earth 공개 자료다. 시안에 쓴 경계를 기반으로 작은 나라의 윤곽을 보완하고 한국어 명칭과 대표 지점을 추가했다. 경계는 개략적이며 공식 경계 확인용으로 사용할 수 없다. 별도 외부 지도 호출이나 기기 위치 권한은 필요하지 않다.
 
-저장소의 `npm run test:integration`으로 격리된 PostgreSQL, Java 통합 테스트, 완성된 컨테이너의 데스크톱·모바일 브라우저 검사를 실행한다. 브라우저 검사는 임시 계정을 만들어 실제 API를 사용한다. 테스트 파일은 `tests/browser/atlas.spec.mjs`와 `ApiIntegrationTest.java`다.
+저장소의 `npm run test:integration`으로 격리된 PostgreSQL, Java 통합 테스트, 완성된 컨테이너의 데스크톱·모바일 브라우저 검사를 실행한다. 브라우저 검사는 임시 계정을 만들어 실제 API를 사용한다. 테스트 파일은 `tests/browser/atlas.spec.mjs`와 `AtlasTest.java`다.

@@ -4,32 +4,18 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.util.*;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.*;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.jdbc.core.JdbcTemplate;
 
-@SpringBootTest(classes={YeomoaApplication.class,ApiIntegrationTest.CommitFaultConfiguration.class},webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,properties={"yeomoa.storage.min-free-bytes=0"})
-class InvitationManagementTest {
-    @LocalServerPort int port;
-    @Autowired JdbcTemplate db;
-    @Autowired AuthenticationService auth;
-    ApiIntegrationTest fixture;
-    @BeforeEach void reset() {
-        if(!System.getenv("YEOMOA_JDBC_URL").endsWith("/yeomoa_test") || !System.getenv("YEOMOA_NAMESPACE").endsWith("-test"))throw new IllegalStateException("Dedicated synthetic test target required");
-        ApiIntegrationTest.CommitFaults.acknowledgementLost.set(false);
-        db.execute("TRUNCATE users,trips CASCADE");
-        fixture=new ApiIntegrationTest();fixture.port=port;fixture.db=db;fixture.auth=auth;
-    }
+@YeomoaIntegration
+class InvitationManagementTest extends ApiTestSupport {
     String base(String trip) {return "/api/trips/"+trip+"/invitations";}
-    Map<String,Object> create(ApiIntegrationTest.Client c,String trip) throws Exception {
+    Map<String,Object> create(Client c,String trip) throws Exception {
         var result=c.write("POST",base(trip),Map.of("role","editor"));assertEquals(201,result.status());return result.item("invitation");
     }
-    @SuppressWarnings("unchecked") List<Map<String,Object>> list(ApiIntegrationTest.Client c,String trip) throws Exception {
+    @SuppressWarnings("unchecked") List<Map<String,Object>> list(Client c,String trip) throws Exception {
         var result=c.get(base(trip));assertEquals(200,result.status());assertEquals("no-store",result.headers().firstValue("cache-control").orElse(""));return (List<Map<String,Object>>)result.data().get("invitations");
     }
     @Test void safeStableReferencesAndOnlyUsableListWithRoleBoundaries() throws Exception {
-        var admin=fixture.actor(null,null);String trip=fixture.trip(admin);var editor=fixture.actor("editor",trip);var viewer=fixture.actor("viewer",trip);var outsider=fixture.actor(null,null);
+        var admin=this.actor(null,null);String trip=this.trip(admin);var editor=this.actor("editor",trip);var viewer=this.actor("viewer",trip);var outsider=this.actor(null,null);
         var a=create(admin,trip);var b=create(admin,trip);assertNotEquals(a.get("id"),b.get("id"));
         db.update("UPDATE invitations SET expires_at=? WHERE trip_id=?",a.get("expiresAt"),trip);
         var rows=list(admin,trip);assertEquals(2,rows.size());assertEquals(rows,list(admin,trip));
@@ -42,8 +28,8 @@ class InvitationManagementTest {
             assertEquals(403,denied.write("DELETE",base(trip)+"/"+a.get("id"),Map.of("version",1)).status());
         }
         assertEquals(404,outsider.get(base(trip)).status());assertEquals(404,outsider.write("DELETE",base(trip)+"/"+a.get("id"),Map.of("version",1)).status());
-        assertEquals(404,outsider.write("DELETE",base(fixture.trip(outsider))+"/"+a.get("id"),Map.of("version",1)).status());
-        assertEquals(401,fixture.new Client().get(base(trip)).status());
+        assertEquals(404,outsider.write("DELETE",base(this.trip(outsider))+"/"+a.get("id"),Map.of("version",1)).status());
+        assertEquals(401,this.new Client().get(base(trip)).status());
         for(String method:List.of("POST","DELETE")) {
             String path=base(trip)+(method.equals("DELETE")?"/"+a.get("id"):"");Object body=method.equals("DELETE")?Map.of("version",1):Map.of("role","editor");
             for(var headers:List.of(Map.of("Origin","https://foreign.invalid"),Map.of("Origin",""),Map.of("X-CSRF-Token","wrong"),Map.of("Sec-Fetch-Site","cross-site")))assertEquals(403,admin.call(method,path,body,Sql.id(),headers).status());
@@ -53,11 +39,11 @@ class InvitationManagementTest {
         assertEquals(410,outsider.write("POST","/api/invitations/accept",Map.of("token",a.get("token"))).status());
     }
     @Test void revokeCasReplayLostAcknowledgementAndCurrentAuthorization() throws Exception {
-        var admin=fixture.actor(null,null);String trip=fixture.trip(admin),key=Sql.id();var otherAdmin=fixture.actor("admin",trip);var guest=fixture.actor(null,null);
+        var admin=this.actor(null,null);String trip=this.trip(admin),key=Sql.id();var otherAdmin=this.actor("admin",trip);var guest=this.actor(null,null);
         var a=create(admin,trip);var b=create(admin,trip);String path=base(trip)+"/"+a.get("id");
         assertEquals(400,admin.write("DELETE",path,Map.of()).status());assertEquals(400,admin.write("DELETE",path,Map.of("version",1,"token",a.get("token"))).status());
         assertEquals(409,admin.write("DELETE",path,Map.of("version",2)).status());
-        ApiIntegrationTest.CommitFaults.acknowledgementLost.set(true);
+        CommitFaults.acknowledgementLost.set(true);
         assertEquals(500,admin.write("DELETE",path,Map.of("version",1),key).status());
         var replay=admin.write("DELETE",path,Map.of("version",1),key);assertEquals(200,replay.status());assertEquals("true",replay.headers().firstValue("Idempotency-Replayed").orElse(""));
         assertEquals(Set.of("id","version","revoked"),replay.item("invitation").keySet());assertEquals(true,replay.item("invitation").get("revoked"));assertEquals(2,((Number)replay.item("invitation").get("version")).intValue());
@@ -71,14 +57,14 @@ class InvitationManagementTest {
         assertEquals(0,list(otherAdmin,trip).size()); // The remaining invitation's creator lost admin rights.
     }
     @Test void creationReceiptsIncludingLegacyNeverRediscloseInactiveLinksAndAcceptReplaySurvivesExpiry() throws Exception {
-        var admin=fixture.actor(null,null);String trip=fixture.trip(admin),key=Sql.id();Object body=Map.of("role","viewer");
+        var admin=this.actor(null,null);String trip=this.trip(admin),key=Sql.id();Object body=Map.of("role","viewer");
         var initial=admin.write("POST",base(trip),body,key);var invite=initial.item("invitation");String token=(String)invite.get("token"),id=(String)invite.get("id");
         // This is the exact old/imported receipt shape; schema defaults identify the row safely.
         String legacy=MutationService.json(Map.of("invitation",Input.map("token",token,"role","viewer","expiresAt",invite.get("expiresAt"))));
         db.update("UPDATE idempotency SET response_text=? WHERE actor_id=? AND key=?",legacy,admin.id,key);
         var replay=admin.write("POST",base(trip),body,key);assertEquals(201,replay.status());assertEquals(id,replay.id("invitation"));
         db.update("UPDATE memberships SET role='editor' WHERE trip_id=? AND user_id=?",trip,admin.id);assertEquals(403,admin.write("POST",base(trip),body,key).status());db.update("UPDATE memberships SET role='admin' WHERE trip_id=? AND user_id=?",trip,admin.id);
-        var guest=fixture.actor(null,null);String acceptKey=Sql.id();assertEquals(200,guest.write("POST","/api/invitations/accept",Map.of("token",token),acceptKey).status());
+        var guest=this.actor(null,null);String acceptKey=Sql.id();assertEquals(200,guest.write("POST","/api/invitations/accept",Map.of("token",token),acceptKey).status());
         assertEquals(410,admin.write("POST",base(trip),body,key).status());assertTrue(list(admin,trip).isEmpty());assertEquals(409,admin.write("DELETE",base(trip)+"/"+id,Map.of("version",1)).status());
         db.update("UPDATE invitations SET expires_at=0 WHERE id=?",id);assertEquals(200,guest.write("POST","/api/invitations/accept",Map.of("token",token),acceptKey).status());
         assertEquals(409,guest.write("POST","/api/invitations/accept",Map.of("token",token)).status());
@@ -89,10 +75,10 @@ class InvitationManagementTest {
         db.update("UPDATE invitations SET expires_at=0 WHERE id=?",expired.get("id"));assertEquals(410,admin.write("POST",base(trip),body,expiredKey).status());
     }
     @Test void simultaneousAcceptRevokeAndDoubleRevokeHaveOneWinner() throws Exception {
-        var admin=fixture.actor(null,null);String trip=fixture.trip(admin);var second=fixture.actor("admin",trip);
+        var admin=this.actor(null,null);String trip=this.trip(admin);var second=this.actor("admin",trip);
         try(var pool=Executors.newFixedThreadPool(2)) {
             for(int attempt=0;attempt<12;attempt++) {
-                var invite=create(admin,trip);var guest=fixture.actor(null,null);String key=Sql.id(),acceptKey=Sql.id(),path=base(trip)+"/"+invite.get("id");CountDownLatch start=new CountDownLatch(1);
+                var invite=create(admin,trip);var guest=this.actor(null,null);String key=Sql.id(),acceptKey=Sql.id(),path=base(trip)+"/"+invite.get("id");CountDownLatch start=new CountDownLatch(1);
                 var accepting=pool.submit(()->{start.await();return guest.write("POST","/api/invitations/accept",Map.of("token",invite.get("token")),acceptKey);});
                 var revoking=pool.submit(()->{start.await();return admin.write("DELETE",path,Map.of("version",1),key);});start.countDown();
                 var a=accepting.get();var r=revoking.get();assertTrue(a.status()==200 && r.status()==409 || a.status()==410 && r.status()==200,a.status()+"/"+r.status());

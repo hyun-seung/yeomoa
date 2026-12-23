@@ -3,8 +3,6 @@ package dev.yeomoa;
 import static dev.yeomoa.ApiResponses.send;
 import static dev.yeomoa.ApiResponses.sessionBody;
 
-import jakarta.servlet.DispatcherType;
-import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -43,15 +41,7 @@ public class ApiController implements ErrorController {
 
     @RequestMapping("/error")
     void containerError(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        if (request.getDispatcherType() != DispatcherType.ERROR) throw DomainFailure.notFound();
-        Object code = request.getAttribute(RequestDispatcher.ERROR_STATUS_CODE);
-        int status = code instanceof Integer i && i >= 400 && i < 600 ? i : 500;
-        DomainFailure failure = switch (status) {
-            case 408 -> new DomainFailure(408, "UPLOAD_TIMEOUT", "전송 시간이 초과되었어요. 같은 파일로 다시 시도해 주세요.");
-            case 404 -> DomainFailure.notFound();
-            default -> new DomainFailure(status, "INTERNAL", "요청 처리 중 문제가 생겼어요. 잠시 후 다시 시도해 주세요.");
-        };
-        ApiErrorAdvice.write(response, failure, request.getMethod().equals("HEAD"));
+        ApiErrorAdvice.containerError(request, response);
     }
 
     @RequestMapping("/**")

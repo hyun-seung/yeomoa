@@ -1,7 +1,5 @@
-// Migration scaffold; implementation starts after independent technical design review.
 package dev.yeomoa;
 
-import java.time.LocalDate;
 import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -165,39 +163,4 @@ public class TripService {
         HistoryService.memberChanged(db,trip,actor,actor,"joined");
         return MutationService.Reply.of(200,Input.map("tripId",trip,"role",i.get("role")),"membership",trip);
     }
-}
-
-final class Input {
-    private Input() {}
-    static Map<String,Object> map(Object... pairs) {
-        Map<String,Object> m=new LinkedHashMap<>();for(int i=0;i<pairs.length;i+=2)m.put((String)pairs[i],pairs[i+1]);return m;
-    }
-    @SuppressWarnings("unchecked") static Map<String,Object> object(Object input,List<String> allowed) {
-        if(!(input instanceof Map<?,?>)) throw new DomainFailure(400,"INVALID_INPUT","입력 형식을 확인해 주세요.");
-        Map<String,Object> m=(Map<String,Object>)input;
-        if(!allowed.containsAll(m.keySet())) throw new DomainFailure(400,"UNKNOWN_FIELD","지원하지 않는 입력 항목이 있어요.");
-        return m;
-    }
-    static String trim(String s) {return s.replaceAll("^[\\x09-\\x0d\\x20\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]+|[\\x09-\\x0d\\x20\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]+$","");}
-    static String text(Object value,String label,int max) {
-        if(!(value instanceof String s) || trim(s).isEmpty() || trim(s).length()>max || s.matches("(?s).*[\\x00-\\x1f\\x7f].*")) throw new DomainFailure(400,"INVALID_INPUT",label+"은(는) 1~"+max+"자로 입력해 주세요.");
-        return MutationService.utf8(trim((String)value));
-    }
-    static String optional(Object v,String label,int max) {return v==null || v.equals("")?null:text(v,label,max);}
-    static String date(Object value) {
-        if(value==null || value.equals("")) return null;
-        if(!(value instanceof String s) || !s.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) throw new DomainFailure(400,"INVALID_DATE","날짜는 YYYY-MM-DD로 입력해 주세요.");
-        try {if(((String)value).startsWith("0000")) throw new java.time.DateTimeException("year");LocalDate.parse((String)value);}
-        catch(java.time.DateTimeException e) {throw new DomainFailure(400,"INVALID_DATE","존재하는 달력 날짜를 입력해 주세요.");}
-        return (String)value;
-    }
-    static long version(Object v) {
-        if(!(v instanceof Number n) || !Double.isFinite(n.doubleValue()) || n.doubleValue()!=Math.rint(n.doubleValue()) || n.doubleValue()<1 || n.doubleValue()>9007199254740991d) throw new DomainFailure(400,"INVALID_VERSION","최신 버전 정보가 필요해요.");
-        return ((Number)v).longValue();
-    }
-    static String choice(Object v,List<String> values,String code,String message) {
-        if(!(v instanceof String) || !values.contains(v)) throw new DomainFailure(400,code,message);return (String)v;
-    }
-    static Object defaultValue(Map<String,Object> m,String k,String d) {return m.get(k)==null?d:m.get(k);}
-    static void changed(int count) {if(count==0) throw new DomainFailure(409,"VERSION_CONFLICT","다른 변경이 먼저 저장되었어요. 입력을 유지한 채 최신 내용을 확인해 주세요.");}
 }
