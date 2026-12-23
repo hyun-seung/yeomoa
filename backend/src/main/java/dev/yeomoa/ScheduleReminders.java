@@ -16,7 +16,7 @@ import org.springframework.stereotype.Service;
 final class ScheduleReminders {
     private static final Map<String, String> ZONES = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     static {
-        for (String zone : ReservationService.ZONES) ZONES.put(zone, zone);
+        for (String zone : ReservationRequests.ZONES) ZONES.put(zone, zone);
     }
     private final JdbcTemplate db;
 

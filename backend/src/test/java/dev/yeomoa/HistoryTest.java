@@ -52,7 +52,7 @@ class HistoryTest extends ApiTestSupport {
         assertEquals(409,c.write("PUT",p+"/"+id,with(same,"title","충돌")).status());assertEquals(1,count());
         assertEquals(409,c.write("POST",p,with(body,"title","키 재사용"),key).status());
         assertThrows(IllegalStateException.class,()->mutations.transaction(()->{
-            reservations.save(trip,null,c.id,reservations.input(Map.of("title","롤백 예약","type","stay"),false));throw new IllegalStateException("synthetic rollback");
+            reservations.save(trip,null,c.id,ReservationRequests.parse(Map.of("title","롤백 예약","type","stay"),false));throw new IllegalStateException("synthetic rollback");
         }));assertEquals(1,count());assertEquals(1,db.queryForObject("SELECT count(*) FROM reservations",Integer.class));
         // A failed history insert must also roll back the preceding domain write and receipt.
         db.execute("ALTER TABLE trip_history ADD CONSTRAINT synthetic_history_failure CHECK(event_code<>'reservation.updated')");

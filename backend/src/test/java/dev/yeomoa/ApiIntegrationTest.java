@@ -322,8 +322,8 @@ class ApiIntegrationTest extends ApiTestSupport {
         List<Map<String,Object>> vectors=json.readValue(Files.readString(Path.of("/extra-fixtures/canonical-vectors.json")),List.class);
         for(Map<String,Object> v:vectors)assertEquals(v.get("fingerprint"),MutationService.fingerprint((String)v.get("method"),(String)v.get("path"),json.readValue((String)v.get("raw"),Object.class)));
         List<String> zones=json.readValue(Files.readString(Path.of("/extra-fixtures/zone-vectors.json")),List.class);
-        for(String zone:zones)assertEquals(zone,new ReservationService(db,new TripService(db),new HistoryService(db,new TripService(db))).input(Input.map("title","가상","type","stay","startLocal","2028-02-29T12:00","startZone",zone),false).get("startZone"));
-        Files.writeString(Path.of("target/zone-catalog.json"),MutationService.json(ReservationService.ZONES));
+        for(String zone:zones)assertEquals(zone,ReservationRequests.parse(Input.map("title","가상","type","stay","startLocal","2028-02-29T12:00","startZone",zone),false).start().zone());
+        Files.writeString(Path.of("target/zone-catalog.json"),MutationService.json(ReservationRequests.ZONES));
     }
     @Test void decimalTwentyMegabytesChunkedOverflowAndDecodedImageBudget() throws Exception {
         Client a=actor(null,null);String tr=trip(a),path=path(tr,reservation(a,tr));byte[] exact=Files.readAllBytes(Path.of("/extra-fixtures/near-limit.png"));assertEquals(20000000,exact.length);

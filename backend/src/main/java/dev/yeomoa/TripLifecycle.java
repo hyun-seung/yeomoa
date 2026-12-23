@@ -203,7 +203,7 @@ final class TripLifecycle {
             String place = links.get(e.get("place_id"));
             String day = shift((String)e.get("day"),days);
             String time = (String)e.get("local_time"), zone = (String)e.get("zone");
-            ItineraryService.validateLocalTime(day,time,zone);
+            ItineraryRequests.validateLocalTime(day,time,zone);
             db.update("""
                 INSERT INTO itinerary_entries(id,trip_id,creator_id,day,title,place_id,place_name,local_time,zone,duration_minutes,position,created_at)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?)

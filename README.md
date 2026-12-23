@@ -101,6 +101,14 @@ npm run verify
 
 준비 요청은 `PreparationRequests`가 검증해 `Task.Draft` 또는 `Selection`으로 변환합니다. `preparation` 패키지에는 공개 범위·완료율 규칙과 템플릿 목록, JDBC 쿼리를 모았습니다. `PreparationService`는 권한을 확인하고 응답 필드를 명시합니다. 공통 입력 검증과 SQL 도우미는 `Input`과 `Sql`, 반복되는 오류와 HTTP 응답 변환은 `DomainFailure`와 `ApiErrorAdvice`에서 관리합니다.
 
+| 영역 | 입력과 계산 | 저장 시 지키는 규칙 |
+|---|---|---|
+| 예약 | `ReservationRequests`가 현지 시각과 시간대, 금액과 통화를 `ReservationDraft`로 묶습니다. | 구버전 앱이 취소 기한을 생략하면 잠근 예약의 값을 유지합니다. 두 필드에 모두 `null`을 보내면 기한을 지웁니다. |
+| 일정 | `ItineraryRequests`가 현지 시각과 소요 시간을 검사합니다. `Plan.DayOrder`가 같은 날짜의 항목 전체를 한 번씩 포함하는지 확인합니다. | `ItineraryService`가 여행별 버전을 확인하고 `ItineraryRepository`를 통해 날짜 이동과 순서 변경을 함께 저장합니다. |
+| 경비 | `ExpenseAmounts`가 금액을 최소 화폐 단위로 변환하고 `CurrencyLedger`가 통화별 분담액과 송금 제안을 계산합니다. | `ExpenseService`가 기존 장부 잠금과 동행자 검사를 유지합니다. 균등 분배 후 남은 금액은 참여자 ID 순서로 한 단위씩 배분합니다. |
+
+`TravelDomainTest`에서 취소 기한 생략과 삭제, 일광 절약 시간 전환, 일정 순서, 소수점과 분담액, 부분 정산 및 송금 한도를 DB 없이 검사합니다. 실제 저장과 동시 수정은 PostgreSQL 통합 검사에서 확인합니다.
+
 ## 이전 Node 버전과 회귀 검사
 
 Node.js 26.13 이상의 `npm start`는 이전 SQLite 서버를 실행합니다. 실서비스와 4174 포트를 공유하므로 전환 후에는 별도 개발 포트와 별도 시험 DB를 지정합니다. 다음 설명은 이전 구현에만 적용됩니다.

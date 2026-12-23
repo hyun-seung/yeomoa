@@ -75,7 +75,7 @@ final class ReservationRoutes {
         if (reservation == null) trips.member(trip, actor, "write", false);
         else reservations.get(trip, reservation, actor, "write", false);
         Object raw = requests.body(request);
-        Map<String, Object> in = reservations.input(raw, reservation != null);
+        var in = ReservationRequests.parse(raw, reservation != null);
         send(response, mutations.mutate(session, request.getHeader("Idempotency-Key"), method, path, raw, () -> {
             if (reservation == null) trips.member(trip, actor, "write", true);
             else reservations.get(trip, reservation, actor, "write", true);
