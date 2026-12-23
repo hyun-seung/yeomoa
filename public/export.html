@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#09634f">
+  <meta name="robots" content="noindex">
+  <title>일정·예약 PDF · Yeomoa</title>
+  <link rel="icon" href="/assets/brand/yeomoa-icon.png">
+  <link rel="stylesheet" href="export.css">
+  <script src="presentation.js" defer></script>
+  <script src="export.js" defer></script>
+</head>
+<body>
+  <header class="bar"><div class="wrap">
+    <a class="brand" href="/#trips"><img src="/assets/brand/yeomoa-icon.png" alt="" width="32" height="32">Yeomoa</a>
+    <a id="back" href="/#trips">← 내 여행</a>
+  </div></header>
+  <main class="wrap">
+    <aside>
+      <h1>일정·예약 PDF</h1>
+      <fieldset disabled>
+        <legend>담을 내용</legend>
+        <label><input type="checkbox" id="plans" checked>하루 일정</label>
+        <label><input type="checkbox" id="bookings" checked>예약</label>
+        <label><input type="checkbox" id="cancelled">취소된 예약 포함</label>
+      </fieldset>
+      <p class="privacy">예약번호, 결제 정보, 첨부파일은 제외돼요. 직접 적은 제목과 장소명은 공유 전에 확인해 주세요.</p>
+      <button id="print" disabled aria-describedby="help">인쇄 · PDF 저장</button>
+      <p id="help">인쇄 창에서 <strong>PDF로 저장</strong>을 선택하세요. 주소가 보이면 머리글과 바닥글을 꺼 주세요.</p>
+    </aside>
+    <section class="preview" aria-label="인쇄 미리보기">
+      <div class="tools"><h2>미리보기</h2><button id="retry" hidden>다시 불러오기</button></div>
+      <p id="notice" role="status" aria-live="polite">여행을 불러오고 있어요.</p>
+      <article id="sheet" hidden></article>
+    </section>
+  </main>
+</body>
+</html>

@@ -120,6 +120,7 @@ function clearIdentity(purge=true) {
   exitDialog=null;
   state.historyEnabled=false;
   state.changeAlerts=false;
+  state.tripExportEnabled=false;
   reminders.reset();
   state.invitationManagementEnabled=false;
   pendingPlaceWrites.clear(); placeFilter='all'; placeSearch=''; placesTrip=null;
@@ -228,12 +229,16 @@ function renderAuth() {
       <p class="form-error" role="alert"></p><div class="dialog-actions"><button class="primary" type="submit">${register ? '가입하고 시작하기' : '로그인'}</button>${button('auth-switch', register ? '로그인으로' : '계정 만들기', 'secondary')}</div></form></section>`;
 }
 
-function tripTools() {
+function tripTools(schedule = false) {
   const atlas = atlasLink(state.trip);
-  if (!state.expensesEnabled) return atlas;
-  return `<div class="trip-tools">${atlas}<a class="expense-link" href="expenses.html#trip/${encodeURIComponent(state.trip.id)}">
+  const expenses = !schedule && state.expensesEnabled ? `<a class="expense-link" href="expenses.html#trip/${encodeURIComponent(state.trip.id)}">
     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 8V5H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h16V9H5a2 2 0 0 1 0-4m16 7h-5v5h5"/></svg>
-    여행 경비와 정산 ${icon('arrow')}</a></div>`;
+    여행 경비와 정산 ${icon('arrow')}</a>` : '';
+  const preview = state.tripExportEnabled ? `<a class="export-link" href="export.html${tripHref(schedule ? 'schedule' : 'home')}">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H5v18h14V8l-5-5Zm0 0v6h5M9 13h6M9 17h4"/></svg>
+    일정·예약 PDF ${icon('arrow')}</a>` : '';
+  if (!expenses && !preview) return atlas;
+  return `<div class="trip-tools">${atlas}${expenses}${preview}</div>`;
 }
 
 function atlasLink(trip) {
@@ -636,7 +641,7 @@ function renderSchedule() {
   const known=itineraryDays();
   const endpointLabel=(row,edge)=>row.type==='flight'?(edge==='start'?'출발':'도착'):edge==='start'?'시작':'종료';
   content.innerHTML=heading('A DAY, WELL PLANNED','하루의 동선을 한눈에.','고정된 예약과 직접 정한 하루의 순서를 확인하세요.',canWrite()?button('add-plan',icon('plus')+'일정 추가'):'')+
-    atlasLink(state.trip)+reminderSettings()+
+    tripTools(true)+reminderSettings()+
     (!canWrite()?'<p class="notice">열람 권한이에요. 일정과 예약을 볼 수 있으며 변경은 할 수 없어요.</p>':'')+
     (pending?`<div class="notice"><p>결과를 확인하지 못한 일정 요청이 있어요. 같은 요청을 다시 확인해 주세요.</p>${button('resume-plan','저장 결과 확인','secondary')}</div>`:'')+
     `<section class="date-navigation" aria-label="일정 날짜 선택"><div class="date-controls"><button class="secondary" type="button" data-action="previous-day" ${!shiftDay(selectedDay,-1)?'disabled':''} aria-label="이전 날짜">←</button><label>날짜 선택<input id="itinerary-day" type="date" min="0001-01-01" max="9999-12-31" value="${selectedDay}" required></label><button class="secondary" type="button" data-action="next-day" ${!shiftDay(selectedDay,1)?'disabled':''} aria-label="다음 날짜">→</button>${known.length?`<label>일정·예약 있는 날짜<select id="itinerary-known-day"><option value="">날짜로 바로 이동</option>${known.map(day=>`<option value="${day}">${day}${state.trip.startDate&&(day<state.trip.startDate||day>state.trip.endDate)?' · 여행 기간 밖':''}</option>`).join('')}</select></label>`:''}</div><div class="day-tabs" aria-label="선택일 앞뒤 날짜">${nearby.map(day=>`<button class="day-tab" type="button" data-action="select-day" data-day="${day}" aria-pressed="${day===selectedDay}"><small>${day.slice(0,4)}</small><strong>${day.slice(5).replace('-','.')}<span>${['일','월','화','수','목','금','토'][new Date(day+'T12:00:00Z').getUTCDay()]}</span></strong></button>`).join('')}</div></section>`+
@@ -1878,6 +1883,7 @@ async function submitAuth(form) {
     state.accountEnabled=data.features?.accountManagement===true;
     state.tripManagement=data.features?.tripManagement===true;
     state.expensesEnabled=data.features?.expenses===true;
+    state.tripExportEnabled=data.features?.tripExport===true;
     restoreItineraryWrites();
     restorePlaceWrites();
     authMode = 'login';
@@ -2205,6 +2211,7 @@ async function start() {
     state.accountEnabled=data.features?.accountManagement===true;
     state.tripManagement=data.features?.tripManagement===true;
     state.expensesEnabled=data.features?.expenses===true;
+    state.tripExportEnabled=data.features?.tripExport===true;
     restoreItineraryWrites();
     restorePlaceWrites();
     await loadView();

@@ -8,7 +8,7 @@ name=yeomoa-spring-$(openssl rand -hex 8)-test
 db=$name-db
 app=$name-app
 runner=$name-runner
-base=
+bases=()
 cleanup() {
   local result=$? cleanup_result=0
   # A busy shared Docker daemon must not hold an otherwise finished run open.
@@ -16,7 +16,7 @@ cleanup() {
     import {spawnSync} from "node:child_process";
     import {createServer} from "node:net";
     import {setTimeout as pause} from "node:timers/promises";
-    const [runner,app,db,name,base] = process.argv.slice(1);
+    const [runner,app,db,name,...bases] = process.argv.slice(1);
     const docker=(...args)=>spawnSync("docker",args,{timeout:15000,killSignal:"SIGKILL",encoding:"utf8"});
     // Some resources may not have been created. Verify the final state even after an error.
     docker("rm","-fv",runner,app,db);
@@ -34,7 +34,7 @@ cleanup() {
       const check=docker(kind,"ls","-q",...filters);
       if(check.status!==0 || check.stdout.trim())pending(kind);
     }
-    if(base) {
+    for(const base of new Set(bases.filter(Boolean))) {
       const port=Number(new URL(base).port);
       const available=()=>new Promise(resolve=>{
         const probe=createServer(socket=>socket.destroy());
@@ -46,7 +46,7 @@ cleanup() {
         await pause(200);
       }
     }
-  ' "$runner" "$app" "$db" "$name" "${base:-}" || cleanup_result=1
+  ' "$runner" "$app" "$db" "$name" "${bases[@]:-}" || cleanup_result=1
   rm -rf -- "$work" || cleanup_result=1
   if (( result != 0 )); then exit "$result"; fi
   exit "$cleanup_result"
@@ -68,7 +68,6 @@ for i in {1..60}; do
   sleep 1
 done
 docker exec "$db" pg_isready -h 127.0.0.1 -U yeomoa -d yeomoa_test
-docker exec "$db" createdb -h /var/run/postgresql -U yeomoa yeomoa_browser
 
 if [[ ${1:-} != --browser-only ]]; then
   node scripts/ci/fixture-gen.mjs "$work"
@@ -92,14 +91,21 @@ if [[ ${1:-} != --browser-only ]]; then
 fi
 
 docker build -t "$name:local" .
-docker run -d --name "$app" --network "$name" --env-file "$work/app.env" \
-  -e YEOMOA_JDBC_URL="jdbc:postgresql://$db:5432/yeomoa_browser" \
-  -e YEOMOA_STORAGE_MIN_FREE_BYTES=0 -p 127.0.0.1::8080 \
-  --tmpfs /data:rw,uid=10001,gid=10001,mode=700 "$name:local" >/dev/null
-base="http://$(docker port "$app" 8080/tcp)"
-for i in {1..60}; do
-  if curl -fs --max-time 2 "$base/api/session" >/dev/null; then break; fi
-  sleep 1
+# Isolate accounts and the per-IP sign-up budget for each browser project.
+for project in desktop mobile; do
+  database="yeomoa_browser_$project"
+  docker exec "$db" createdb -h /var/run/postgresql -U yeomoa "$database"
+  docker run -d --name "$app" --network "$name" --env-file "$work/app.env" \
+    -e YEOMOA_JDBC_URL="jdbc:postgresql://$db:5432/$database" \
+    -e YEOMOA_STORAGE_MIN_FREE_BYTES=0 -p 127.0.0.1::8080 \
+    --tmpfs /data:rw,uid=10001,gid=10001,mode=700 "$name:local" >/dev/null
+  base="http://$(docker port "$app" 8080/tcp)"
+  bases+=("$base")
+  for i in {1..60}; do
+    if curl -fs --max-time 2 "$base/api/session" >/dev/null; then break; fi
+    sleep 1
+  done
+  curl -fsS --max-time 5 "$base/api/session" >/dev/null
+  YEOMOA_TEST_URL="$base" ./node_modules/.bin/playwright test --project="$project"
+  docker rm -fv "$app" >/dev/null
 done
-curl -fsS --max-time 5 "$base/api/session" >/dev/null
-YEOMOA_TEST_URL="$base" ./node_modules/.bin/playwright test

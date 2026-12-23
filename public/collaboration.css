@@ -18,13 +18,15 @@
 
 dialog:has(.history-view){overscroll-behavior:contain}
 
-.atlas-link,.expense-link{display:flex;align-items:center;gap:10px;margin:16px 0;padding:14px 18px;border-radius:16px;color:#075541;background:linear-gradient(110deg,#e3f5ee,#edf7fa);font-size:15px;font-weight:700;text-decoration:none}
-.atlas-link .icon:last-child,.expense-link .icon:last-child{margin-left:auto}
+.atlas-link,.expense-link,.export-link{display:flex;align-items:center;gap:10px;margin:16px 0;padding:14px 18px;border-radius:16px;color:#075541;background:linear-gradient(110deg,#e3f5ee,#edf7fa);font-size:15px;font-weight:700;text-decoration:none}
+.atlas-link .icon:last-child,.expense-link .icon:last-child,.export-link .icon:last-child{margin-left:auto}
 .atlas-link:hover{background:#d8f1e7}
 .trip-tools{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,275px),1fr));gap:10px;margin:16px 0}
 .trip-tools a{margin:0}
 .trip-tools .expense-link{background:#fff0d9;color:#814619}
 .trip-tools .expense-link:hover{background:#ffe7bf}
+.trip-tools .export-link{background:#e8effc;color:#294971}
+.trip-tools .export-link:hover{background:#dbe8ff}
 
 /* Account settings and personal trip organization */
 .account-heading,.manage-row{display:flex;align-items:center;gap:14px}

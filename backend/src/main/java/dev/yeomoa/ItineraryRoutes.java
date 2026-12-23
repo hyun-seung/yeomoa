@@ -12,10 +12,12 @@ final class ItineraryRoutes {
     static final Pattern PATH = Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/itinerary(?:/([a-zA-Z0-9-]+))?");
 
     private final ItineraryService itinerary;
+    private final TripExport tripExport;
     private final ApiRequests requests;
     private final MutationService mutations;
 
-    ItineraryRoutes(ItineraryService itinerary, ApiRequests requests, MutationService mutations) {
+    ItineraryRoutes(ItineraryService itinerary, TripExport tripExport, ApiRequests requests, MutationService mutations) {
+        this.tripExport = tripExport;
         this.itinerary = itinerary;
         this.requests = requests;
         this.mutations = mutations;
@@ -26,6 +28,11 @@ final class ItineraryRoutes {
         String path = request.getRequestURI();
         String method = request.getMethod();
         String trip = match.group(1), id = match.group(2), actor = session.userId();
+        if ("export".equals(id)) {
+            if (!method.equals("GET")) throw DomainFailure.notFound();
+            send(response, 200, requests.read(session, () -> tripExport.read(trip, actor)));
+            return;
+        }
         if (method.equals("GET") && id == null) {
             send(response, 200, requests.read(session, () -> itinerary.list(trip, actor)));
             return;
