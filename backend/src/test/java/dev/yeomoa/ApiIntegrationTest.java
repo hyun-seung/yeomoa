@@ -671,6 +671,58 @@ class ApiIntegrationTest {
     Map<String,Object> plan(long version,String day,String title) {return Input.map("version",version,"day",day,"title",title,"placeId",null,"localTime",null,"zone",null,"durationMinutes",null);}
     @SuppressWarnings("unchecked") List<Map<String,Object>> plans(Client c,String path) throws Exception {return (List<Map<String,Object>>)c.get(path).data().get("entries");}
     String planId(Client c,String path,int index) throws Exception {return (String)plans(c,path).get(index).get("id");}
+    @Test void remindersUseOnlyUniqueInstantsAndRespectTheWindowAcrossTimeZones() throws Exception {
+        assertNull(ScheduleReminders.resolve("2027-11-07T01:30","America/New_York"));
+        assertNull(ScheduleReminders.resolve("2027-03-14T02:30","America/New_York"));
+        assertNull(ScheduleReminders.resolve("2027-01-21T09:00","Unknown/City"));
+        Client owner=actor(null,null);
+        String tr=trip(owner), base="/api/trips/"+tr;
+        var now=java.time.Instant.parse("2027-01-21T14:30:00Z");
+        var reminders=new ScheduleReminders(db);
+        var flight=Map.of("title","밤 비행기","type","flight","startLocal","2027-01-22T00:15",
+            "startZone","asia/seoul","endLocal","2027-01-21T09:30","endZone","America/Los_Angeles");
+        var booking=owner.write("POST",base+"/reservations",flight);
+        assertEquals(201,booking.status());
+        var entry=plan(1,"2027-01-21","공항 이동");
+        entry.putAll(Map.of("localTime","23:45","zone","Asia/Seoul"));
+        assertEquals(201,owner.write("POST",base+"/itinerary",entry).status());
+        assertEquals(201,owner.write("POST",base+"/itinerary",plan(2,"2027-01-21","시간 미정")).status());
+        var rows=(List<?>)reminders.upcoming(tr,now).get("items");
+        assertEquals(3,rows.size());
+        assertEquals("공항 이동",((Map<?,?>)rows.get(0)).get("title"));
+        assertEquals("start",((Map<?,?>)rows.get(1)).get("edge"));
+        assertEquals("end",((Map<?,?>)rows.get(2)).get("edge"));
+        assertEquals(2,((List<?>)reminders.upcoming(tr,now.minusSeconds(1)).get("items")).size());
+        assertEquals(1,((List<?>)reminders.upcoming(tr,now.plusSeconds(45*60)).get("items")).size());
+        db.update("UPDATE reservations SET booking_status='cancelled' WHERE trip_id=?",tr);
+        assertEquals(1,((List<?>)reminders.upcoming(tr,now).get("items")).size());
+        assertEquals(200,owner.write("DELETE",base+"/itinerary/"+planId(owner,base+"/itinerary",0),Map.of("version",3)).status());
+        assertEquals(List.of(),reminders.upcoming(tr,now).get("items"));
+    }
+
+    @Test void tripRemindersAreMemberOnlyAndDoNotIncludePrivateBookingFieldsOrMarkHistoryRead() throws Exception {
+        var owner=actor(null,null);
+        String tr=trip(owner), base="/api/trips/"+tr;
+        var viewer=actor("viewer",tr);
+        var time=java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).plusHours(1).withSecond(0).withNano(0);
+        for(int i=0;i<6;i++) {
+            var reservation=Map.of("type","stay","title","숙소"+i,"endZone","UTC","endLocal",time.plusMinutes(i).toString(),
+                "confirmationNumber","PRIVATE_NUMBER","provider","PRIVATE_PROVIDER");
+            assertEquals(201,owner.write("POST",base+"/reservations",reservation).status());
+        }
+        var result=viewer.get(base);
+        assertEquals(200,result.status());
+        var rows=(List<?>)result.item("reminders").get("items");
+        assertEquals(5,rows.size());
+        assertEquals("숙소0",((Map<?,?>)rows.getFirst()).get("title"));
+        assertFalse(result.data().toString().contains("PRIVATE_"));
+        assertEquals(6,viewer.get(base).item("trip").get("unreadCount"));
+        assertEquals(404,actor(null,null).get(base).status());
+        assertEquals(List.of(),owner.get("/api/trips/"+trip(owner)).item("reminders").get("items"));
+        db.update("UPDATE memberships SET departed=true WHERE trip_id=? AND user_id=?",tr,viewer.id);
+        assertEquals(404,viewer.get(base).status());
+    }
+
     @Test void itineraryOrdersReturnVisitsAndMovesWithoutChangingTripDatesPlacesOrPreparation() throws Exception {
         Client c=actor(null,null);String tr=trip(c),base="/api/trips/"+tr,path=base+"/itinerary";
         assertEquals(true,c.get("/api/session").item("features").get("itinerary"));

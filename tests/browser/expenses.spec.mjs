@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { test, expect } from '@playwright/test';
+import { exerciseReminders } from './reminder-helpers.mjs';
 import { unlock, select, save, rawVault } from './offline-helpers.mjs';
 
 test('여행 경비 공유, 응답 유실과 충돌, 통화별 부분 정산, 관리자 인계와 탈퇴', async ({page,context,baseURL,playwright,browser}, info) => {
@@ -160,6 +161,8 @@ test('여행 경비 공유, 응답 유실과 충돌, 통화별 부분 정산, �
       await test.step('동행 변경 알림과 읽음 경계',()=>exerciseAlerts(page,trip,payer,info));
       await test.step('관리자의 동행 제외, 새 초대와 열람자의 여행 나가기',()=>
         exerciseMemberExit({page,browser,baseURL,info,owner,payer,third,trip,ledger,paid}));
+      await test.step('여행 리마인더 · 현지 시각, 설정 저장, 일정·예약 이동, 동행 제외',()=>
+        exerciseReminders({context,baseURL,info,owner:payer,ownerApi:third,viewer:owner}));
     } finally { await third.dispose(); }
     const reader = await browser.newContext({baseURL,storageState:await other.storageState()});
     try {

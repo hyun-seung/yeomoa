@@ -68,6 +68,15 @@ async function api(path, {method='GET', body, key, signal} = {}) {
   try { data = await response.json(); }
   catch { throw Object.assign(new Error('응답을 확인하지 못했어요. 같은 입력으로 다시 시도해 주세요.'), {code:'NETWORK'}); }
   if (!response.ok) {
+    // A collection belongs to the trip itself. A missing individual booking
+    // or attachment, however, does not establish loss of membership.
+    if (identity===identityId && view===loadId && state.trip && state.historyEnabled &&
+        method==='GET' && [403,404].includes(response.status) &&
+        currentRoute().tripId===state.trip.id &&
+        path.startsWith(`/api/trips/${state.trip.id}/`) &&
+        /^\/api\/trips\/[^/]+\/(tasks|members|places|reservations|itinerary)$/.test(path)) {
+      historyAccessLost();
+    }
     if(identity===identityId&&view===loadId&&[401,403,404].includes(response.status)&&/\/trips\/[a-zA-Z0-9-]+$/.test(path)) void globalThis.YeomoaOffline?.clear().catch(()=>{});
     if (identity===identityId && view===loadId && (method!=='GET' || path!==`/api/trips/${state.trip?.id}`)) {
       handlePermissionDenial(path,data.error?.code);
@@ -112,6 +121,7 @@ function clearIdentity(purge=true) {
   exitDialog=null;
   state.historyEnabled=false;
   state.changeAlerts=false;
+  reminderLead=null;
   state.invitationManagementEnabled=false;
   pendingPlaceWrites.clear(); placeFilter='all'; placeSearch=''; placesTrip=null;
   pendingItineraryWrites.clear();selectedDay='';routeMode='auto';itineraryTrip=null;
@@ -152,6 +162,69 @@ function renderShell() {
   offlineLink.href=trip?'/offline.html#save/'+trip.id:'/offline.html';
   offlineLink.textContent='기기에 저장';
   renderAlerts();
+  if (!trip) setReminders(null);
+}
+
+const reminderOptions = new Map([[10,'10분 전'],[30,'30분 전'],[60,'1시간 전'],[180,'3시간 전'],[0,'끄기']]);
+const reminderKey = () => 'yeomoa-reminder-lead:' + state.user.id;
+let reminderLead = null;
+let reminderWindow;
+
+function setReminders(data) {
+  if (!data && !reminderWindow) return;
+  reminderWindow = Array.isArray(data?.items) ? {...data, received:performance.now()} : null;
+  if (reminderWindow && reminderLead === null) {
+    let stored;
+    try { stored = localStorage.getItem(reminderKey()); } catch {}
+    reminderLead = stored != null && reminderOptions.has(Number(stored)) ? Number(stored) : 30;
+  }
+  renderReminders();
+}
+
+function reminderSettings() {
+  if (!reminderWindow) return '';
+  const options = [...reminderOptions].map(([value,label]) =>
+    `<option value="${value}" ${value === reminderLead ? 'selected' : ''}>${label}</option>`).join('');
+  return `<div class="reminder-settings">
+    <div><label for="reminder-lead">${icon('clock')} 일정 리마인더</label>
+      <p id="reminder-help">이 브라우저에서 여행을 열어 두면 다가오는 일정과 예약을 알려드려요.</p></div>
+    <select id="reminder-lead" aria-describedby="reminder-help">${options}</select>
+  </div>`;
+}
+
+function reminderLink(item,now) {
+  const plan = item.kind === 'plan';
+  const href = tripHref(plan ? 'schedule' : 'bookings') + '/' + encodeURIComponent(item.id);
+  const labels = item.kind === 'stay' ? ['체크인','체크아웃'] :
+    ['flight','transport'].includes(item.kind) ? ['출발','도착'] : ['시작','종료'];
+  const label = plan ? '일정' : labels[item.edge === 'start' ? 0 : 1];
+  const minutes = Math.ceil((item.at - now) / 60000);
+  const time = minutes < 60 ? minutes+'분' : Math.floor(minutes/60)+'시간'+(minutes%60 ? ' '+minutes%60+'분' : '');
+  return `<a class="reminder-link" data-edge="${esc(item.edge)}" href="${href}">
+    <span>${icon('clock')}${time} 후</span>
+    <div><strong>${esc(item.title)} · ${label}</strong>
+    <small>${esc(item.local.slice(5).replace('T',' '))} 현지 · ${esc(item.zone)}</small></div>
+    ${icon('right')}</a>`;
+}
+
+function renderReminders() {
+  const panel = document.querySelector('#reminders');
+  if (!panel) return;
+  const now = reminderWindow && reminderWindow.checkedAt + (performance.now() - reminderWindow.received);
+  const items = reminderWindow && state.trip && reminderLead && navigator.onLine
+    ? reminderWindow.items.filter(item => item.at > now && item.at <= now + reminderLead * 60000) : [];
+  panel.hidden = !items.length;
+  if (!items.length) {panel.textContent='';return;}
+  const expanded = panel.querySelector('details')?.open;
+  const focused = panel.contains(document.activeElement) && document.activeElement;
+  const links = items.map(item => reminderLink(item,now));
+  panel.innerHTML = links[0] + (items.length > 1
+    ? `<details ${expanded?'open':''}><summary>다가오는 일정 ${items.length-1}건 더 보기</summary>${links.slice(1).join('')}</details>` : '');
+  if (focused) {
+    const same = [...panel.querySelectorAll('a')].find(link =>
+      link.href === focused.href && link.dataset.edge === focused.dataset.edge);
+    (same || panel.querySelector('summary') || panel.querySelector('a')).focus({preventScroll:true});
+  }
 }
 
 function renderAlerts() {
@@ -636,7 +709,7 @@ function renderSchedule() {
   const known=itineraryDays();
   const endpointLabel=(row,edge)=>row.type==='flight'?(edge==='start'?'출발':'도착'):edge==='start'?'시작':'종료';
   content.innerHTML=heading('A DAY, WELL PLANNED','하루의 동선을 한눈에.','고정된 예약과 직접 정한 하루의 순서를 확인하세요.',canWrite()?button('add-plan',icon('plus')+'일정 추가'):'')+
-    atlasLink(state.trip)+
+    atlasLink(state.trip)+reminderSettings()+
     (!canWrite()?'<p class="notice">열람 권한이에요. 일정과 예약을 볼 수 있으며 변경은 할 수 없어요.</p>':'')+
     (pending?`<div class="notice"><p>결과를 확인하지 못한 일정 요청이 있어요. 같은 요청을 다시 확인해 주세요.</p>${button('resume-plan','저장 결과 확인','secondary')}</div>`:'')+
     `<section class="date-navigation" aria-label="일정 날짜 선택"><div class="date-controls"><button class="secondary" type="button" data-action="previous-day" ${!shiftDay(selectedDay,-1)?'disabled':''} aria-label="이전 날짜">←</button><label>날짜 선택<input id="itinerary-day" type="date" min="0001-01-01" max="9999-12-31" value="${selectedDay}" required></label><button class="secondary" type="button" data-action="next-day" ${!shiftDay(selectedDay,1)?'disabled':''} aria-label="다음 날짜">→</button>${known.length?`<label>일정·예약 있는 날짜<select id="itinerary-known-day"><option value="">날짜로 바로 이동</option>${known.map(day=>`<option value="${day}">${day}${state.trip.startDate&&(day<state.trip.startDate||day>state.trip.endDate)?' · 여행 기간 밖':''}</option>`).join('')}</select></label>`:''}</div><div class="day-tabs" aria-label="선택일 앞뒤 날짜">${nearby.map(day=>`<button class="day-tab" type="button" data-action="select-day" data-day="${day}" aria-pressed="${day===selectedDay}"><small>${day.slice(0,4)}</small><strong>${day.slice(5).replace('-','.')}<span>${['일','월','화','수','목','금','토'][new Date(day+'T12:00:00Z').getUTCDay()]}</span></strong></button>`).join('')}</div></section>`+
@@ -971,7 +1044,7 @@ async function loadView(focus=false) {
     else {
       const path=`/api/trips/${route.tripId}`;
       const data=await api(path);if(!current())return;
-      state.trip=data.trip;renderShell();
+      state.trip=data.trip;setReminders(data.reminders);renderShell();
       if(['home','prep'].includes(route.screen)) {
         const names=route.screen==='home'?['tasks','members','reservations',...(state.placesEnabled?['places']:[])]:['tasks','members'];
         names.forEach(name=>state.resources[name]={status:'loading'});renderTrip();
@@ -1000,6 +1073,14 @@ async function loadView(focus=false) {
     if(current()){renderShell();if(focus){content.focus({preventScroll:true});window.scrollTo({top:0,behavior:'instant'});}}
   } catch(error) {
     if(!current())return;
+    if (route.reservationId && state.trip && [403,404].includes(error.status)) {
+      setReminders(null);
+      await refreshTripPermissions();
+      if (!current()) return;
+      content.innerHTML=empty('이 예약을 열 수 없어요.',error.message,
+        `<a class="text-link" href="${tripHref('bookings')}">예약 목록으로</a>`);
+      return;
+    }
     if(!expired(error))content.innerHTML=empty(error.status===404?'이 여행을 열 수 없어요.':'불러오지 못했어요.',error.message,button('retry','다시 불러오기','secondary')+' <a class="text-link" href="#trips">내 여행으로</a>');
   } finally {if(current())content.removeAttribute('aria-busy');}
 }
@@ -1593,13 +1674,16 @@ async function refreshTripPermissions() {
     if(identity!==identityId || view!==loadId || sequence!==permissionSequence || state.trip?.id!==tripId || currentRoute().tripId!==tripId)return;
     if (revision===unreadRevision) applyUnread(data.trip.unreadCount,true);
     applyTripRole(data.trip.role);
+    setReminders(data.reminders);
   } catch(error) {
     if(identity===identityId && view===loadId && sequence===permissionSequence && state.trip?.id===tripId) {
       if(state.historyEnabled && (error.status===403 || error.status===404))historyAccessLost();
-      else expired(error);
+      else if (!expired(error)) setReminders(null);
     }
   }
 }
+window.addEventListener('offline',renderReminders);
+window.addEventListener('online',refreshAlerts);
 window.addEventListener('focus',()=>{if(state.memberRolesEnabled && state.trip)void refreshTripPermissions();else void refreshAlerts();});
 
 function currentInvitationDialog(context) {
@@ -1910,6 +1994,13 @@ document.addEventListener('submit', event => {
   if (['invite-form','accept-form'].includes(form.id)) void submitInvite(form);
 });
 document.addEventListener('change', event => {
+  if (event.target.id === 'reminder-lead' && state.user) {
+    reminderLead = Number(event.target.value);
+    renderReminders();
+    try { localStorage.setItem(reminderKey(),String(reminderLead)); }
+    catch { toast('설정을 저장할 수 없어 이번 탭에만 적용했어요.'); }
+    return;
+  }
   if(event.target.matches('[data-route-mode]')) {
     routeMode=event.target.value;
     const old=event.target.closest('.day-route');
@@ -1929,6 +2020,11 @@ document.addEventListener('change', event => {
 });
 document.addEventListener('input',event=>{if(event.target.id==='place-search'){placeSearch=event.target.value;renderPlaceResults();}});
 document.addEventListener('click', async event => {
+  if (event.target.closest('.reminder-link')?.hash === location.hash && !event.ctrlKey && !event.metaKey) {
+    event.preventDefault();
+    await loadView(true);
+    return;
+  }
   if(event.target.closest('.skip')){event.preventDefault();content.focus({preventScroll:true});return;}
   const target = event.target.closest('[data-action]');
   if (!target || target.disabled) {if(event.target.closest('[data-first-day]'))selectedDay=state.trip?.startDate||localToday();return;}

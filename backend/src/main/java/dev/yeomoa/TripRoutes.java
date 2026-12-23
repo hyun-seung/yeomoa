@@ -5,6 +5,7 @@ import static dev.yeomoa.ApiResponses.send;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -24,12 +25,14 @@ final class TripRoutes {
     private final TripLifecycle lifecycle;
     private final PreparationService tasks;
     private final HistoryService history;
+    private final ScheduleReminders reminders;
     private final AuthenticationService auth;
     private final ApiRequests requests;
     private final MutationService mutations;
 
     TripRoutes(TripLifecycle lifecycle, ExpenseService expenses, AtlasService atlas, TripService trips, PreparationService tasks, HistoryService history,
-               AuthenticationService auth, ApiRequests requests, MutationService mutations) {
+               AuthenticationService auth, ApiRequests requests, MutationService mutations, ScheduleReminders reminders) {
+        this.reminders = reminders;
         this.atlas = atlas;
         this.expenses = expenses;
         this.lifecycle = lifecycle;
@@ -123,7 +126,7 @@ final class TripRoutes {
         if (collection == null) {
             var details=trips.get(trip,actor);
             details.put("unreadCount",history.unread(trip,actor));
-            return Map.of("trip",details);
+            return Map.of("trip",details, "reminders",reminders.upcoming(trip, Instant.now()));
         }
         if (collection.equals("expenses") && id == null) return expenses.read(trip, actor);
         if (collection.equals("members") && id == null) return Map.of(
