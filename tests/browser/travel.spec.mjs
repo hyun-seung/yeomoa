@@ -30,15 +30,45 @@ test('계정 관리, 여행 생성·복제·보관·삭제, 준비와 예약·�
   await save();
   await expect(page).toHaveURL(/\/home$/);
 
-  await tab('prep');
-  await action('add-task');
-  await fill('name', '충전기 챙기기');
-  await save();
-  await expect(page.getByText('충전기 챙기기', { exact: true })).toBeVisible();
-  await page.reload();
-  await expect(page.getByText('충전기 챙기기', { exact: true })).toBeVisible();
+  await test.step('구버전 준비 목록에서는 템플릿을 숨기고 수동 추가를 유지한다', async () => {
+    const templates=page.locator('[data-action=task-templates]');
+    await expect(templates).toBeVisible();
+    const tasks='/api/trips/*/tasks';
+    // Only simulate the older GET response. Writes still go to the packaged server.
+    const legacyList=async route=>{
+      if (route.request().method()!=='GET') return route.fallback();
+      const response=await route.fetch();
+      const data=await response.json();
+      expect(data.templates).toBeInstanceOf(Array);
+      delete data.templates;
+      await route.fulfill({response,json:data});
+    };
+    await page.route(tasks,legacyList);
+    try {
+      await page.reload();
+      await expect(page.locator('#content .progress')).toBeVisible();
+      await expect(templates).toHaveCount(0);
+      await tab('prep');
+      await expect(page.locator('.focus .progress')).toBeVisible();
+      await expect(templates).toHaveCount(0);
+      await action('add-task');
+      await fill('name','충전기 챙기기');
+      await save();
+      const manual=page.locator('li.task').filter({hasText:'충전기 챙기기'});
+      await expect(manual).toBeVisible();
+      await page.reload();
+      await expect(manual).toBeVisible();
+      await expect(templates).toHaveCount(0);
+    } finally {
+      await page.unroute(tasks,legacyList);
+    }
+    await page.reload();
+    await expect(templates).toBeVisible();
+  });
 
   await exerciseTemplates(page,info,action,save);
+  await test.step('출발일 충돌 후 최신 날짜로 다시 선택해 한 번만 추가한다', () =>
+    exerciseDepartureChange(page,action,save));
 
   await tab('bookings');
   await action('add-reservation');
@@ -189,7 +219,7 @@ async function exerciseTemplates(page,info,action,save) {
       return route.abort();
     }
     return route.continue();
-  });
+  },{times:2});
   await save();
   await expect(form.locator('.form-error')).toContainText('같은 입력');
   await save();
@@ -203,4 +233,52 @@ async function exerciseTemplates(page,info,action,save) {
   await expect(form.locator('[value="숙소 예약하기"]')).toBeDisabled();
   await page.keyboard.press('Escape');
   await page.setViewportSize(before);
+}
+
+async function exerciseDepartureChange(page,action,save) {
+  const form=page.locator('#template-form');
+  const submit=form.locator('[type=submit]');
+  const transport='교통편 예매하기';
+  const selectTransport=async due=>{
+    await action('task-templates');
+    await form.locator('[name=dates]').check();
+    await form.getByText('전체 해제').click();
+    const row=form.locator('label').filter({hasText:transport});
+    await row.getByRole('checkbox').check();
+    await expect(row.locator('time')).toHaveAttribute('datetime',due);
+    await expect(submit).toHaveText('1개 추가하기');
+  };
+  await selectTransport('2030-09-21');
+  // Change the actual trip in another tab while the first tab still has its old preview.
+  const other=await page.context().newPage();
+  try {
+    await other.goto(page.url().replace(/\/prep$/, '/home'));
+    await other.locator('[data-action=edit-trip]').click();
+    await other.locator('#trip-form [name=startDate]').fill('2030-10-04');
+    await other.locator('#trip-form [type=submit]').click();
+    await expect(other.locator('dialog[open]')).toHaveCount(0);
+  } finally {
+    await other.close();
+  }
+  const conflict=page.waitForResponse('**/task-templates');
+  await save();
+  const response=await conflict;
+  expect(response.status()).toBe(409);
+  expect((await response.json()).error.code).toBe('DEPARTURE_CHANGED');
+  await expect(form.locator('.form-error')).toContainText('출발일이 바뀌었어요');
+  await expect(submit).toBeDisabled();
+  await form.locator('[name=dates]').uncheck();
+  await expect(submit).toBeDisabled();
+  await form.getByRole('button',{name:'여행 새로고침'}).click();
+  await expect(form).toHaveCount(0);
+  const tasks=page.locator('li.task');
+  await expect(tasks).toHaveCount(2);
+  await expect(tasks.filter({hasText:transport})).toHaveCount(0);
+  await selectTransport('2030-09-20');
+  await save();
+  await expect(tasks).toHaveCount(3);
+  await page.reload();
+  await expect(tasks).toHaveCount(3);
+  await expect(tasks.filter({hasText:transport}).locator('time')).toHaveAttribute('datetime','2030-09-20');
+  await expect(tasks.filter({hasText:'숙소 예약하기'}).locator('time')).toHaveAttribute('datetime','2030-09-21');
 }
