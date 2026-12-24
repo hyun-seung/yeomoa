@@ -1,5 +1,7 @@
 # 여모아 개발 시작
 
+로컬 Spring V15의 [분담과 예산](api/expenses.md)은 `public/expenses.js`와 `ExpenseService`에서 처리한다. `npm run verify`에 PostgreSQL `ExpensesTest`와 데스크톱·모바일 `tests/browser/budget.spec.mjs`가 포함된다.
+
 로컬 Spring V14의 [동행자 장소 투표](api/places.md#동행자-투표)는 장소 목록에서 확인한다. 화면 코드는 `public/places.js`, `public/itinerary.js`, `public/pending.js`로 나뉜다. `npm run verify`는 PostgreSQL의 `PlaceVoteTest`와 데스크톱·모바일 `tests/browser/votes.spec.mjs`를 포함한다. 맥 미니 배포 전이다.
 
 로컬 Spring 앱에 [여행 동선과 개인 방문 지도 V8](api/atlas.md)를 추가했다. 내 여행에서 세계·국내 기록을 열고, 각 여행의 요약·장소·일정에서 지점별 위치와 실제 방문을 따로 표시할 수 있다. 비공개 서버 배포 전이다.

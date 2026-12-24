@@ -14,7 +14,7 @@ import org.springframework.stereotype.Component;
 @Component
 final class TripRoutes {
     private static final Pattern TRIP = Pattern.compile(
-        "/api/trips/([a-zA-Z0-9-]+)(?:/(tasks|task-templates|members|invitations|expenses|settlements|archive|copy|admin-transfer|leave|remove-member)(?:/([a-zA-Z0-9-]+))?)?");
+        "/api/trips/([a-zA-Z0-9-]+)(?:/(tasks|task-templates|members|invitations|expenses|settlements|budgets|archive|copy|admin-transfer|leave|remove-member)(?:/([a-zA-Z0-9-]+))?)?");
     private static final Pattern HISTORY = Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/history");
 
     private static final Pattern HISTORY_READ = Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/history/read");
@@ -182,6 +182,12 @@ final class TripRoutes {
         trips.member(trip, actor, admin ? "admin" : "write", false);
         if ("tasks".equals(collection) && id != null) tasks.checkWriteAccess(trip, id, actor);
         Object raw = requests.body(request);
+        if ("budgets".equals(collection)) {
+            if (id == null || !List.of("PUT","DELETE").contains(method)) throw DomainFailure.notFound();
+            return mutations.mutate(session,key,method,path,raw,
+                () -> trips.member(trip,actor,"write",true),
+                () -> expenses.budget(trip,id,method.equals("DELETE"),raw));
+        }
         if ("expenses".equals(collection) || "settlements".equals(collection)) {
             if (method.equals("POST") && id == null || method.equals("DELETE") && id != null
                     || method.equals("PUT") && id != null && collection.equals("expenses")) {

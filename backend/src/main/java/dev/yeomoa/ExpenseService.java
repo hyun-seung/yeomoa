@@ -42,8 +42,9 @@ final class ExpenseService {
     private Snapshot snapshot(String trip) {
         var accounts = new TreeMap<String,CurrencyLedger>();
         var shares = new HashMap<String,Map<String,String>>();
+        var weights = new HashMap<String,Map<String,String>>();
         var expenses = db.queryForList("""
-            SELECT id, title, spent_on, category, payer_id, currency, amount_minor
+            SELECT id, title, spent_on, category, payer_id, currency, amount_minor, split_mode
             FROM expenses WHERE trip_id=? ORDER BY spent_on DESC, created_at DESC, id
             """,trip).stream().map(Sql::publicRow).toList();
         var byExpense = new HashMap<String,CurrencyLedger>();
@@ -54,14 +55,17 @@ final class ExpenseService {
             ledger.payment((String) e.get("payerId"), amount);
             byExpense.put(id, ledger);
             e.put("amount",ledger.money(amount));
+            if ("weighted".equals(e.get("splitMode")))
+                e.put("weights",weights.computeIfAbsent(id, ignored -> new LinkedHashMap<>()));
             e.put("shares",shares.computeIfAbsent(id, ignored -> new LinkedHashMap<>()));
         }
-        for (var s : db.queryForList("SELECT expense_id,user_id,amount_minor FROM expense_shares WHERE trip_id=? ORDER BY user_id",trip)) {
+        for (var s : db.queryForList("SELECT expense_id,user_id,amount_minor,weight FROM expense_shares WHERE trip_id=? ORDER BY user_id",trip)) {
             String id = (String)s.get("expense_id"), person = (String)s.get("user_id");
             CurrencyLedger ledger = byExpense.get(id);
             long amount = (long)s.get("amount_minor");
             ledger.share(person, amount);
             shares.get(id).put(person,ledger.money(amount));
+            if (s.get("weight") != null) weights.get(id).put(person,s.get("weight").toString());
         }
         var transfers = db.queryForList("""
             SELECT id, sender_id, recipient_id, recorded_by, currency, amount_minor,
@@ -82,7 +86,12 @@ final class ExpenseService {
         Snapshot data = snapshot(trip);
         var currencies = new LinkedHashMap<String,Integer>();
         CURRENCIES.forEach(c -> currencies.put(c, CurrencyLedger.scale(c)));
-        return Map.of("trip",trips.get(trip,actor),"members",trips.members(trip,actor),"version",version,
+        var budgets = new TreeMap<String,String>();
+        for (var row : db.queryForList("SELECT currency,amount_minor FROM trip_budgets WHERE trip_id=?",trip)) {
+            String code = (String)row.get("currency");
+            budgets.put(code,new CurrencyLedger(code).money((long)row.get("amount_minor")));
+        }
+        return Map.of("budgets",budgets,"trip",trips.get(trip,actor),"members",trips.members(trip,actor),"version",version,
             "currencies",currencies,"expenses",data.expenses(),"settlements",data.transfers(),
             "summary",data.accounts().values().stream().map(ExpenseService::summary).toList());
     }
@@ -91,7 +100,7 @@ final class ExpenseService {
         boolean transfer = collection.equals("settlements"), delete = method.equals("DELETE"), create = id == null;
         var input = Input.object(raw, delete ? List.of("version")
             : transfer ? List.of("version","senderId","recipientId","currency","amount")
-            : List.of("version","title","spentOn","category","payerId","participantIds","currency","amount"));
+            : List.of("version","title","spentOn","category","payerId","participantIds","currency","amount","splitMode","splitValues"));
         long version = Input.version(input.get("version"));
         if (lock(trip,true) != version) Input.changed(0);
         if (create) id = Sql.id();
@@ -108,6 +117,28 @@ final class ExpenseService {
             if (transfer) settle(trip, actor, id, currency, amount, input);
             else expense(trip, id, create, currency, amount, input);
         }
+        return saved(trip,id,version,create);
+    }
+
+    MutationService.Reply budget(String trip, String currency, boolean delete, Object raw) {
+        if (!CURRENCIES.contains(currency)) throw invalid("지원하는 통화를 선택해 주세요.");
+        var input = Input.object(raw, delete ? List.of("version") : List.of("version","amount"));
+        long version = Input.version(input.get("version"));
+        if (lock(trip,true) != version) Input.changed(0);
+        if (delete) {
+            if (db.update("DELETE FROM trip_budgets WHERE trip_id=? AND currency=?",trip,currency) == 0)
+                throw DomainFailure.notFound();
+        } else {
+            long amount = ExpenseAmounts.parse(currency,input.get("amount"),false);
+            db.update("""
+                INSERT INTO trip_budgets(trip_id,currency,amount_minor) VALUES (?,?,?)
+                ON CONFLICT (trip_id,currency) DO UPDATE SET amount_minor=excluded.amount_minor
+                """,trip,currency,amount);
+        }
+        return saved(trip,currency,version,false);
+    }
+
+    private MutationService.Reply saved(String trip, String id, long version, boolean create) {
         db.update("""
             INSERT INTO expense_versions(trip_id,version) VALUES (?,?)
             ON CONFLICT (trip_id) DO UPDATE SET version=excluded.version
@@ -138,17 +169,27 @@ final class ExpenseService {
         }
         var members = db.queryForList("SELECT user_id FROM memberships WHERE trip_id=? AND NOT departed",String.class,trip);
         if (!members.contains(payer) || !members.containsAll(participants)) throw invalid("현재 여행의 동행자만 선택할 수 있어요.");
+        var split = ExpenseAmounts.allocate(currency,amount,participants,input);
         if (create) {
-            db.update("INSERT INTO expenses(trip_id,id,title,spent_on,category,payer_id,currency,amount_minor) VALUES (?,?,?,?,?,?,?,?)",
-                trip,id,title,date,category,payer,currency,amount);
+            db.update("""
+                INSERT INTO expenses(trip_id,id,title,spent_on,category,payer_id,currency,amount_minor,split_mode)
+                VALUES (?,?,?,?,?,?,?,?,?)
+                """,trip,id,title,date,category,payer,currency,amount,split.mode());
         } else {
-            if (db.update("UPDATE expenses SET title=?,spent_on=?,category=?,payer_id=?,currency=?,amount_minor=? WHERE trip_id=? AND id=?",
-                    title,date,category,payer,currency,amount,trip,id) == 0) throw DomainFailure.notFound();
+            // An older client cannot represent a custom split. Do not silently flatten it.
+            if (!input.containsKey("splitMode") && Boolean.TRUE.equals(db.queryForObject(
+                    "SELECT EXISTS(SELECT 1 FROM expenses WHERE trip_id=? AND id=? AND split_mode<>'equal')",
+                    Boolean.class,trip,id))) throw invalid("차등 분담 지출은 새로고침한 뒤 수정해 주세요.");
+            if (db.update("""
+                    UPDATE expenses SET title=?,spent_on=?,category=?,payer_id=?,currency=?,amount_minor=?,split_mode=?
+                    WHERE trip_id=? AND id=?
+                    """,title,date,category,payer,currency,amount,split.mode(),trip,id) == 0)
+                throw DomainFailure.notFound();
             db.update("DELETE FROM expense_shares WHERE trip_id=? AND expense_id=?",trip,id);
         }
-        CurrencyLedger.split(amount, participants).forEach((user, share) -> db.update(
-            "INSERT INTO expense_shares(trip_id,expense_id,user_id,amount_minor) VALUES (?,?,?,?)",
-            trip, id, user, share));
+        split.shares().forEach((user, share) -> db.update(
+            "INSERT INTO expense_shares(trip_id,expense_id,user_id,amount_minor,weight) VALUES (?,?,?,?,?)",
+            trip,id,user,share,split.weights().get(user)));
     }
 
     private void settle(String trip, String actor, String id, String currency, long amount, Map<String,Object> input) {

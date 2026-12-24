@@ -23,9 +23,52 @@
     return integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (fraction ? '.' + fraction : '') +
       (code === 'KRW' ? '원' : ' ' + code);
   }
+  const modes = {equal:'균등 분담',weighted:'비율 분담',exact:'금액 직접 입력'};
   function direction(b) {
     if (!b || /^0(\.00)?$/.test(b.net)) return '정산 완료';
     return b.net.startsWith('-') ? '보낼 돈' : '받을 돈';
+  }
+  function minor(value, code) {
+    const digits = data.currencies[code];
+    const [whole,fraction=''] = value.split('.');
+    return BigInt(whole+fraction.padEnd(digits,'0'));
+  }
+  function displayMinor(value,code) {
+    const digits = data.currencies[code];
+    const s = String(value).padStart(digits+1,'0');
+    return amount(digits ? s.slice(0,-digits)+'.'+s.slice(-digits) : s,code);
+  }
+  function parseAmount(value,code) {
+    if (!(data.currencies[code] ? /^\d{1,15}(\.\d{1,2})?$/ : /^\d{1,15}$/).test(value)) return 0n;
+    const n = minor(value,code);
+    return n <= 99999999999999n ? n : 0n;
+  }
+  function unbudgeted() {
+    return Object.keys(data.currencies).filter(code=>!data.budgets[code]);
+  }
+  function budgetPanel() {
+    if (!data.budgets) return '';
+    const limit = data.budgets[currency];
+    if (!limit) return writable() ? `<section class="budget row">
+      <div class="grow"><b>여행 예산</b><small>예산을 정하면 남은 금액을 볼 수 있어요.</small></div>
+      ${button('budget','예산 설정','light')}</section>` : '';
+    const target = minor(limit,currency);
+    const spent = minor(summary?.total || '0',currency);
+    const left = target - spent;
+    const tenths = spent*1000n/target;
+    const percent = tenths===0n && spent ? '0.1% 미만' : tenths===1000n && left<0n ? '100% 초과' :
+      `${tenths/10n}${tenths%10n ? '.'+tenths%10n : ''}% 사용`;
+    const status = left===0n ? '예산 전액 사용' : left>0n ? `남은 예산 ${displayMinor(left,currency)}` :
+      `${displayMinor(-left,currency)} 초과`;
+    return `<section class="budget ${left<0n?'over':''}" aria-label="여행 예산">
+      <div class="row"><b>여행 예산 · ${amount(limit)}</b>
+        ${writable()?button('budget','예산 수정','subtle'):''}</div>
+      <progress max="1000" value="${tenths>1000n?1000n:tenths}" aria-label="예산 사용률" aria-valuetext="${percent}"></progress>
+      <div class="row"><strong>${status}</strong><small>${percent}</small></div>
+      ${writable() && unbudgeted().length ? button('add-budget','+ 다른 통화 예산','subtle') : ''}</section>`;
+  }
+  function shareName(e,id) {
+    return who(id) + (e.weights ? ` · 비율 ${esc(e.weights[id])}` : '');
   }
   const absolute = value => amount(value.replace(/^-/,''));
   function showNames() {
@@ -38,6 +81,11 @@
     }
   }
 
+  const historicalNotice = '탈퇴한 동행이 포함된 지출은 수정할 수 없어요.';
+  function hasDepartedMember(expense) {
+    return !names.has(expense.payerId) || Object.keys(expense.shares).some(id=>!names.has(id));
+  }
+
   function spending(items) {
     if (!items.length) return '<div class="empty">함께 쓴 돈을 기록해 보세요.<br>결제자와 나눌 사람을 고르면 정산액을 계산해 드려요.</div>';
     let last;
@@ -45,13 +93,12 @@
       const day = last !== e.spentOn ? `<h3>${prettyDate(e.spentOn,true)}</h3>` : '';
       last = e.spentOn;
       const shares = Object.entries(e.shares);
-      const historical = !names.has(e.payerId) || shares.some(([id])=>!names.has(id));
       return `${day}<details><summary class="row">
         <span class="tile ${e.category}">${icon(icons[e.category])}</span>
         <span class="grow"><b>${esc(e.title)}</b><small>${categories[e.category]} · ${who(e.payerId)} 결제 · ${shares.length}명</small></span>
         <b class="sum">${amount(e.amount)}</b>${icon('down')}</summary>
-        <div class="detail">${shares.map(([id,n]) => `<div class="row"><span>${who(id)}</span><b>${amount(n)}</b></div>`).join('')}
-        ${writable() ? `<div class="actions">${button('delete','삭제','danger',e.id)}${historical?'<small>탈퇴한 동행이 포함돼 기존 배분은 수정할 수 없어요.</small>':button('edit',icon('edit')+'수정','light',e.id)}</div>` : ''}</div>
+        <div class="detail"><small>${modes[e.splitMode || "equal"]}</small>${shares.map(([id,n]) => `<div class="row"><span>${shareName(e,id)}</span><b>${amount(n)}</b></div>`).join('')}
+        ${writable() ? `<div class="actions">${button('delete','삭제','danger',e.id)}${hasDepartedMember(e)?`<small>${historicalNotice}</small>`:button('edit',icon('edit')+'수정','light',e.id)}</div>` : ''}</div>
       </details>`;
     }).join('');
   }
@@ -77,11 +124,11 @@
 
   function render() {
     showNames();
-    summary = data.summary.find(s => s.currency === currency) || data.summary[0];
-    currency = summary?.currency || 'KRW';
+    const codes = [...new Set([...data.summary.map(s=>s.currency), ...Object.keys(data.budgets || {})])].sort();
+    if (!codes.includes(currency)) currency = codes[0] || 'KRW';
+    summary = data.summary.find(s=>s.currency===currency);
     const mine = summary?.balances.find(b => b.userId === session.user.id);
     const items = data.expenses.filter(e => e.currency === currency);
-    const codes = data.summary.map(s=>s.currency);
     book.innerHTML = `<div class="row title">
       <div class="grow"><p>${esc(data.trip.name)}</p><h1>여행 경비</h1></div>
       ${button('refresh','새로고침','subtle')}
@@ -93,6 +140,7 @@
       <div class="stub"><div><small>내 부담액</small><b>${amount(mine?.share || '0')}</b></div>
       <div><small>${mine ? direction(mine) : '내 정산 잔액'}</small><b>${absolute(mine?.net || '0')}</b></div></div>
     </section>
+    ${budgetPanel()}
     <div class="tabs">${button('list','지출 내역',tab==='list'?'selected':'')}${button('balance',writable()?'정산하기':'정산 내역',tab==='balance'?'selected':'')}</div>
     <div class="columns">
       <section class="panel ${tab==='list'?'':'fold'}"><h2>지출 내역</h2>${spending(items)}</section>
@@ -104,7 +152,7 @@
   async function request(url, init) {
     const response = await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(20000),...init});
     const body = await response.json();
-    if (!response.ok) throw Object.assign(new Error(body.error?.message), {status:response.status});
+    if (!response.ok) throw Object.assign(new Error(body.error?.message), {status:response.status,code:body.error?.code});
     return body;
   }
   function fail(error) {
@@ -145,28 +193,77 @@
         <label>분류<select name="category">${options(Object.entries(categories),e?.category||'food')}</select></label></div>
       <label>결제자<select name="payerId">${options([...names],e?.payerId||session.user.id)}</select></label>
       <fieldset><legend>비용을 나눌 사람</legend>
-      ${[...names].map(([id,name])=>`<label class="person"><input type="checkbox" name="participants" value="${esc(id)}"
-        ${!e || Object.hasOwn(e.shares,id)?'checked':''}>${esc(name)}<b></b></label>`).join('')}
-      <p class="hint">선택한 사람끼리 똑같이 나눠요. 나머지가 생기면 위에 표시된 금액대로 나눠요.</p></fieldset>`;
+      ${data.budgets ? `<div class="modes">${Object.entries(modes).map(([mode,label])=>
+        `<label><input type="radio" name="splitMode" value="${mode}" ${(e?.splitMode||'equal')===mode?'checked':''}><span>${label}</span></label>`).join('')}</div>`:''}
+      ${[...names].map(([id,name])=>`<div class="person"><label><input type="checkbox" name="participants" value="${esc(id)}"
+        ${!e || Object.hasOwn(e.shares,id)?'checked':''}>${esc(name)}</label>
+        <input hidden data-weight aria-label="${esc(name)} 비율" inputmode="numeric" value="${esc(e?.weights?.[id]||'1')}">
+        <input hidden data-exact aria-label="${esc(name)} 분담액" inputmode="decimal" placeholder="0" value="${esc(e?.shares[id])}">
+        <b></b></div>`).join('')}
+      <p class="hint" role="status"></p></fieldset>`;
   }
-  function preview() {
-    if (!form.elements.currency) return;
-    const code = form.elements.currency.value;
-    const digits = data.currencies[code];
-    const value = form.elements.amount.value.trim();
-    const ids = new FormData(form).getAll('participants').sort();
-    const valid = (digits ? /^\d{1,15}(\.\d{1,2})?$/ : /^\d{1,15}$/).test(value);
-    const minor = valid ? BigInt((value.split('.')[0])+(value.split('.')[1]||'').padEnd(digits,'0')) : 0n;
-    for (const input of form.querySelectorAll('[name=participants]')) {
-      let label = '';
-      if (input.checked && minor > 0n) {
-        const n = BigInt(ids.length);
-        const part = minor/n + (BigInt(ids.indexOf(input.value)) < minor%n ? 1n : 0n);
-        const s = String(part).padStart(digits+1,'0');
-        label = amount(digits ? s.slice(0,-digits)+'.'+s.slice(-digits) : s,code);
-      }
-      input.nextElementSibling.textContent = label;
+  // Match the server's largest-remainder allocation, breaking ties by participant ID.
+  function proportional(total,weights) {
+    const sum = [...weights.values()].reduce((a,b)=>a+b,0n);
+    const parts = new Map(), remainders = new Map();
+    let left = total;
+    for (const [id,weight] of weights) {
+      const product = total*weight;
+      parts.set(id,product/sum);
+      remainders.set(id,product%sum);
+      left -= product/sum;
     }
+    const order = [...weights.keys()].sort().sort((a,b)=>Number(remainders.get(b)-remainders.get(a)));
+    for (const id of order.slice(0,Number(left))) parts.set(id,parts.get(id)+1n);
+    return parts;
+  }
+
+  function preview() {
+    const hint = form.querySelector('fieldset .hint');
+    if (!hint) return;
+    const code = form.elements.currency.value;
+    const total = parseAmount(form.elements.amount.value.trim(),code);
+    const mode = form.elements.splitMode?.value || 'equal';
+    const values = {}, weights = new Map(), labels = new Map();
+    let assigned = 0n, error = '';
+    for (const row of form.querySelectorAll('.person')) {
+      const {checked,value:id} = row.querySelector('[name=participants]');
+      const weight = row.querySelector('[data-weight]'), exact = row.querySelector('[data-exact]');
+      weight.hidden = !checked || mode!=='weighted';
+      weight.removeAttribute('aria-invalid');
+      exact.hidden = !checked || mode!=='exact';
+      const label = row.querySelector('b');
+      label.textContent = '';
+      if (!checked) continue;
+      labels.set(id,label);
+      if (mode==='exact') {
+        values[id] = exact.value.trim();
+        const n = parseAmount(values[id],code);
+        assigned += n;
+        if (!n) error = '선택한 사람마다 0보다 큰 금액을 입력해 주세요.';
+      } else if (mode==='weighted') {
+        values[id] = weight.value.trim();
+        if (!/^[1-9]\d{0,3}$/.test(values[id])) {
+          weight.setAttribute('aria-invalid','true');
+          error = '비율은 1부터 9,999까지 정수로 입력해 주세요.';
+        } else weights.set(id,BigInt(values[id]));
+      } else weights.set(id,1n);
+    }
+    if (!labels.size) error = '비용을 나눌 사람을 선택해 주세요.';
+    else if (!total) error = data.currencies[code] ? '결제 금액을 소수점 두 자리까지 입력해 주세요.' :
+      `${code} 결제 금액은 0보다 큰 정수로 입력해 주세요.`;
+    else if (mode==='exact' && assigned!==total)
+      error = assigned<total ? `${displayMinor(total-assigned,code)} 더 배분해 주세요.` :
+        `결제 금액보다 ${displayMinor(assigned-total,code)} 많아요.`;
+    if (!error && mode!=='exact') {
+      for (const [id,n] of proportional(total,weights)) labels.get(id).textContent = displayMinor(n,code);
+    }
+    const help = {equal:'선택한 사람끼리 균등하게 나눠요.',weighted:'예를 들어 2와 1을 입력하면 2:1로 나눠요.',
+      exact:`합계 ${displayMinor(assigned,code)} · 결제 금액과 일치해요.`};
+    hint.hidden = false;
+    hint.textContent = error || help[mode];
+    hint.classList.toggle('danger',!!error && !!total);
+    return {mode,values,error};
   }
   function party(label, field, candidates, selected) {
     return `<label>${label}<select name="${field}">${candidates.map(b =>
@@ -175,12 +272,24 @@
   function openForm(act,id) {
     const expense = data.expenses.find(e=>e.id===id);
     const payment = act==='pay' ? summary.suggestions[Number(id)] : act==='undo' && data.settlements.find(t=>t.id===id);
-    const title = {add:'지출 추가',edit:'지출 수정',delete:'지출 삭제',pay:'송금 기록',undo:'송금 기록 취소'}[act];
-    const remove = act==='delete'||act==='undo';
+    const budget = act==='budget'||act==='add-budget';
+    const existing = act==='budget' && data.budgets[currency];
+    const title = budget ? (existing?'예산 수정':'예산 설정') :
+      {add:'지출 추가',edit:'지출 수정',delete:'지출 삭제',pay:'송금 기록',undo:'송금 기록 취소','clear-budget':'예산 삭제'}[act];
+    const remove = act==='delete'||act==='undo'||act==='clear-budget';
     draft = {act,id,version:data.version,payment};
     pending = null;
     let content;
-    if (remove) {
+    if (act==='clear-budget') {
+      content = `<p>${amount(data.budgets[currency])} 예산을 삭제할까요?</p><p class="hint">지출과 정산 내역은 그대로 남아요.</p>`;
+    } else if (budget) {
+      const codes = existing ? [currency] : unbudgeted();
+      content = `<div class="pair money"><label>여행 예산<input name="amount" inputmode="decimal" placeholder="0"
+        value="${existing || ''}" required autofocus></label>
+        <label>통화<select name="currency">${codes.map(c=>`<option ${currency===c?'selected':''}>${c}</option>`).join('')}</select></label></div>
+        <p class="hint">동행자와 공유하는 통화별 예산이에요. 지출만 합산하고 정산 송금은 제외해요.</p>
+        ${existing?button('clear-budget','예산 삭제','danger'):''}`;
+    } else if (remove) {
       content = `<p>${payment?transferLabel(payment):esc(expense.title)} · ${amount(payment?.amount||expense.amount)}</p>
         <p class="hint">${payment?'송금 기록을 취소하면 남은 정산액을 다시 계산해요.':'이 지출을 삭제해도 기존 송금 기록은 남아요. 정산액은 다시 계산해요.'}</p>`;
     } else if (payment) {
@@ -196,20 +305,30 @@
     } else content = fields(expense);
     form.innerHTML = `<div class="row"><h2 id="heading">${title}</h2>${button('close','닫기','subtle')}</div>
       ${content}<div class="warning" role="alert"></div>
-      <button type="submit" class="${remove?'red':'primary'}">${remove?title:payment?'송금 내역 저장':'지출 저장'}</button>`;
+      <button type="submit" class="${remove?'red':'primary'}">${remove?title:budget?'예산 저장':payment?'송금 내역 저장':'지출 저장'}</button>`;
     preview();
-    dialog.showModal();
+    if (!dialog.open) dialog.showModal();
+    else form.querySelector('[data-act=close]').focus();
   }
   function payload() {
     const input = new FormData(form);
     const {act,id,version,payment} = draft;
     let body = {version};
+    if (act==='budget'||act==='add-budget'||act==='clear-budget') {
+      const code = input.get('currency') || currency;
+      const deleting = act==='clear-budget';
+      if (!deleting) body.amount = input.get('amount').trim();
+      return {path:base+'/budgets/'+code,method:deleting?'DELETE':'PUT',body,code};
+    }
     if (act==='pay') {
       body = {...body,currency,amount:input.get('amount').trim(),
         senderId:input.get('senderId') || payment.senderId,
         recipientId:input.get('recipientId') || payment.recipientId};
     } else if (act==='add'||act==='edit') {
-      if (!input.has('participants')) throw new Error('비용을 나눌 사람을 선택해 주세요.');
+      const {mode,values,error} = preview();
+      if (error) throw new Error(error);
+      if (data.budgets) body.splitMode = mode;
+      if (mode!=='equal') body.splitValues = values;
       body = {...body,title:input.get('title'),spentOn:input.get('spentOn'),category:input.get('category'),
         payerId:input.get('payerId'),participantIds:input.getAll('participants'),amount:input.get('amount').trim(),currency:input.get('currency')};
     }
@@ -223,9 +342,15 @@
     if (busy || !draft) return;
     const warning = form.querySelector('.warning');
     const submit = form.querySelector('[type=submit]');
+    if (submit.disabled) return;
     warning.textContent = '';
     try { pending ||= {...payload(), key:crypto.randomUUID()}; }
-    catch (error) { warning.textContent=error.message; return; }
+    catch (error) {
+      const hint = form.querySelector('fieldset .hint');
+      if (hint?.textContent===error.message) hint.hidden = true;
+      warning.textContent=error.message;
+      return;
+    }
     busy = true;
     const controls = [...form.querySelectorAll('input,select,button')];
     controls.forEach(el=>el.disabled=true);
@@ -234,13 +359,19 @@
       const {path,method,body,key} = pending;
       await request(path,{method,body:JSON.stringify(body),
         headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrf,'Idempotency-Key':key}});
-      currency = body.currency || currency;
+      currency = pending.code || body.currency || currency;
       result = {add:'지출을 추가했어요.',edit:'지출을 수정했어요.',delete:'지출을 삭제했어요.',
+        budget:'예산을 저장했어요.','add-budget':'예산을 저장했어요.','clear-budget':'예산을 삭제했어요.',
         pay:'송금 내역을 기록했어요.',undo:'송금 기록을 취소했어요.'}[draft.act];
     } catch (error) {
       if ([401,403].includes(error.status)) { fail(error); return; }
       if (error.status===409 || error.status===404) {
         pending = null;
+        if (draft.act==='edit' && error.code==='HISTORICAL_EXPENSE') {
+          warning.textContent = historicalNotice;
+          await compare();
+          return;
+        }
         warning.innerHTML = '다른 변경이 먼저 저장됐어요. 입력 내용은 유지됩니다. 최신 내역을 확인해 주세요.' +
           button('compare','최신 내역 확인','light');
         form.querySelector('[data-act=close]').disabled=false;
@@ -272,13 +403,32 @@
       const entry = latest.expenses.find(e=>e.id===draft.id);
       data = latest;
       render();
-      if (draft.act==='add'||(draft.act==='edit'&&entry)) {
-        const current = entry ? `${esc(entry.title)} · ${entry.spentOn} · ${categories[entry.category]} · ${amount(entry.amount,entry.currency)}
-          <br>결제자 ${who(entry.payerId)} · 참여자 ${Object.keys(entry.shares).map(who).join(', ')}`
+      if (draft.act==='edit' && entry && hasDepartedMember(entry)) {
+        warning.textContent = historicalNotice + ' 기존 내역은 그대로 유지돼요.';
+        form.querySelector('[type=submit]').hidden = true;
+        const close = form.querySelector('[data-act=close]');
+        close.className = 'light';
+        warning.after(close);
+        close.scrollIntoView({block:'nearest'});
+        return;
+      }
+      const budget = draft.act==='budget' || draft.act==='add-budget';
+      if (budget || draft.act==='add'||(draft.act==='edit'&&entry)) {
+        const code = form.elements.currency.value;
+        const current = budget ? `${code} 예산 · ${latest.budgets[code] ? amount(latest.budgets[code],code) : '없음'}
+          <br>총 지출 · ${amount(latest.summary.find(s=>s.currency===code)?.total || '0',code)}` :
+          entry ? `${esc(entry.title)} · ${entry.spentOn} · ${categories[entry.category]} · ${amount(entry.amount,entry.currency)}
+          <br>결제자 ${who(entry.payerId)} · ${modes[entry.splitMode||'equal']} · 참여자 ${Object.entries(entry.shares)
+            .map(([id,n])=>shareName(entry,id)+' '+amount(n,entry.currency)).join(', ')}`
           : `최근 지출 · ${latest.expenses.slice(0,3).map(e=>esc(e.title)+' '+amount(e.amount,e.currency)).join(', ')||'없음'}`;
         warning.innerHTML = `최신 내역<br>${current}<br>입력한 내용으로 저장하려면 확인 후 다시 저장해 주세요.`;
         draft.version = latest.version;
         form.querySelectorAll('input,select,button').forEach(el=>el.disabled=false);
+        if (budget) {
+          // Only the compared currency is confirmed for this version.
+          form.elements.currency.replaceChildren(new Option(code,code));
+          form.querySelector('[data-act=clear-budget]')?.remove();
+        }
         form.querySelector('[type=submit]').textContent = '확인 후 다시 저장';
       } else {
         warning.textContent = '최신 내역을 불러왔어요. 닫고 변경된 금액과 대상을 다시 선택해 주세요.';
@@ -294,7 +444,10 @@
   }
 
   form.addEventListener('submit',save);
-  form.addEventListener('input',preview);
+  form.addEventListener('input',()=>{
+    if (!pending) form.querySelector('.warning').textContent = '';
+    preview();
+  });
   form.addEventListener('change',event=>{
     if (['senderId','recipientId'].includes(event.target.name)) {
       form.elements.amount.value = '';

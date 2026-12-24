@@ -50,6 +50,26 @@ public final class CurrencyLedger {
         return shares;
     }
 
+    // Largest remainders receive leftover minor units. Break ties just like an equal split.
+    public static Map<String,Long> weighted(long amount, Map<String,Integer> weights) {
+        if (amount <= 0 || weights.isEmpty() || weights.values().stream().anyMatch(w -> w < 1))
+            throw new IllegalArgumentException("Invalid expense weights");
+        long totalWeight = weights.values().stream().mapToLong(Integer::longValue).sum();
+        var shares = new TreeMap<String,Long>();
+        var remainders = new HashMap<String,Long>();
+        long left = amount;
+        for (var entry : weights.entrySet()) {
+            long product = Math.multiplyExact(amount, entry.getValue());
+            long share = product / totalWeight;
+            shares.put(entry.getKey(), share);
+            remainders.put(entry.getKey(), product % totalWeight);
+            left -= share;
+        }
+        var order = Comparator.<String>comparingLong(remainders::get).reversed().thenComparing(Comparator.naturalOrder());
+        weights.keySet().stream().sorted(order).limit(left).forEach(id -> shares.merge(id, 1L, Long::sum));
+        return shares;
+    }
+
     private Balance balance(String user) {
         return people.getOrDefault(user, new Balance(user, 0, 0, 0, 0));
     }
