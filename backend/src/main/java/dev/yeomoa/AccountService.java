@@ -114,6 +114,7 @@ final class AccountService {
             }
             // Keep foreign keys for shared purchases and historical authorship.
             db.update("UPDATE memberships SET role='viewer',departed=true,archived=false,version=version+1 WHERE trip_id=? AND user_id=?",id,actor);
+            db.update("DELETE FROM place_votes WHERE trip_id=? AND user_id=?",id,actor);
             HistoryService.memberChanged(db,id,actor,actor,"left");
         }
         if (!choices.isEmpty()) throw changed();

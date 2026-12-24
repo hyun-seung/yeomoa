@@ -1,5 +1,7 @@
 # 여모아 개발 시작
 
+로컬 Spring V14의 [동행자 장소 투표](api/places.md#동행자-투표)는 장소 목록에서 확인한다. 화면 코드는 `public/places.js`, `public/itinerary.js`, `public/pending.js`로 나뉜다. `npm run verify`는 PostgreSQL의 `PlaceVoteTest`와 데스크톱·모바일 `tests/browser/votes.spec.mjs`를 포함한다. 맥 미니 배포 전이다.
+
 로컬 Spring 앱에 [여행 동선과 개인 방문 지도 V8](api/atlas.md)를 추가했다. 내 여행에서 세계·국내 기록을 열고, 각 여행의 요약·장소·일정에서 지점별 위치와 실제 방문을 따로 표시할 수 있다. 비공개 서버 배포 전이다.
 
 로컬 개발본은 [오프라인 보관함](offline.md)을 포함한다. 여행·선택 자료의 명시적 암호화 저장과 읽기 전용 재열람을 지원하며 운영 배포 전이다. 관련 회귀는 `tests/browser/offline.spec.mjs`와 정적 자산 통합 검사에 있다.

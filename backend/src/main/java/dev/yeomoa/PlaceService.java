@@ -9,7 +9,17 @@ public class PlaceService {
     final JdbcTemplate db;
     final TripService trips;
     static final List<String> CATEGORIES=List.of("food","cafe","stay","sight","shopping","other");
-    static final String SELECT="SELECT p.id,p.trip_id,p.creator_id,p.name,p.category,p.address,p.google_place_id,p.version,p.created_at,u.display_name AS creator_name FROM places p JOIN users u ON u.id=p.creator_id";
+    static final String SELECT = """
+        SELECT p.id,p.trip_id,p.creator_id,p.name,p.category,p.address,p.google_place_id,
+               p.version,p.created_at,u.display_name AS creator_name,
+               m.version AS member_version, coalesce(mine.selected,false) AS voted,
+               coalesce(mine.version,1) AS vote_version,
+               (SELECT count(*) FROM place_votes v
+                WHERE v.trip_id=p.trip_id AND v.place_id=p.id AND v.selected) AS vote_count
+        FROM places p JOIN users u ON u.id=p.creator_id
+        JOIN memberships m ON m.trip_id=p.trip_id AND m.user_id=? AND NOT m.departed
+        LEFT JOIN place_votes mine ON mine.trip_id=p.trip_id AND mine.place_id=p.id AND mine.user_id=m.user_id
+        """;
 
     PlaceService(JdbcTemplate db,TripService trips) {this.db=db;this.trips=trips;}
 
@@ -31,13 +41,39 @@ public class PlaceService {
     }
     Map<String,Object> get(String trip,String id,String actor) {
         trips.member(trip,actor,"read",true);
-        Map<String,Object> row=Sql.one(db,SELECT+" WHERE p.trip_id=? AND p.id=? AND NOT p.deleted",trip,id);
+        Map<String,Object> row=Sql.one(db,SELECT+" WHERE p.trip_id=? AND p.id=? AND NOT p.deleted",actor,trip,id);
         if(row==null)throw DomainFailure.notFound();
         return Sql.publicRow(row);
     }
     List<Map<String,Object>> list(String trip,String actor) {
         trips.member(trip,actor,"read",true);
-        return db.queryForList(SELECT+" WHERE p.trip_id=? AND NOT p.deleted ORDER BY p.created_at,p.id COLLATE \"C\"",trip).stream().map(Sql::publicRow).toList();
+        return db.queryForList(SELECT+" WHERE p.trip_id=? AND NOT p.deleted ORDER BY p.created_at,p.id COLLATE \"C\"",actor,trip).stream().map(Sql::publicRow).toList();
+    }
+    MutationService.Reply vote(String trip, String id, String actor, Object raw) {
+        var body = Input.object(raw,List.of("voted","voteVersion","memberVersion","version"));
+        if (!(body.get("voted") instanceof Boolean voted))
+            throw new DomainFailure(400,"INVALID_VOTE","투표 여부를 확인해 주세요.");
+        long voteVersion = Input.version(body.get("voteVersion"));
+        long placeVersion = Input.version(body.get("version"));
+        long memberVersion = Input.version(body.get("memberVersion"));
+        // The caller already holds the membership lock. A rejoin cannot reuse an old ballot.
+        if (memberVersion != trips.membershipVersion(trip,actor)) Input.changed(0);
+        var place = Sql.one(db,"SELECT version FROM places WHERE trip_id=? AND id=? AND NOT deleted FOR SHARE",trip,id);
+        if (place == null) throw DomainFailure.notFound();
+        if (placeVersion != (long)place.get("version")) Input.changed(0);
+
+        int changed = voteVersion == 1
+            ? db.update("""
+                INSERT INTO place_votes(trip_id,place_id,user_id,selected,version) VALUES(?,?,?,?,2)
+                ON CONFLICT DO NOTHING
+                """,trip,id,actor,voted)
+            : db.update("""
+                UPDATE place_votes SET selected=?,version=version+1
+                WHERE trip_id=? AND place_id=? AND user_id=? AND version=? AND version<9007199254740991
+                """,voted,trip,id,actor,voteVersion);
+        Input.changed(changed);
+        // Counts are read from the live list, never replayed from a vote receipt.
+        return MutationService.Reply.of(200,Map.of("saved",true),"place",id);
     }
     MutationService.Reply save(String trip,String id,String actor,PlaceInput input) {
         boolean editing=id!=null;
@@ -54,6 +90,7 @@ public class PlaceService {
         Map<String,Object> body=Input.object(raw,List.of("version"));
         long version=Input.version(body.get("version"));
         Input.changed(db.update("UPDATE places SET deleted=true,version=version+1 WHERE trip_id=? AND id=? AND NOT deleted AND version=? AND version<9007199254740991",trip,id,version));
+        db.update("DELETE FROM place_votes WHERE trip_id=? AND place_id=?",trip,id);
         return MutationService.Reply.of(200,Map.of("deleted",true),"place",id);
     }
 }

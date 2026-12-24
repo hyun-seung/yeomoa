@@ -44,7 +44,7 @@ def object_manifest(root):
 tables=['users','sessions','trips','memberships','tasks','invitations','idempotency','reservations','attachments','storage_usage','file_garbage','import_runs']
 def counts():
     # Compare the archive's original schema before Flyway adds later tables.
-    present=tables+[table for table in ['places','itinerary_versions','itinerary_entries','trip_history','atlas_marks','expense_versions','expenses','expense_shares','settlements'] if query("SELECT to_regclass('public."+table+"') IS NOT NULL")=='t']
+    present=tables+[table for table in ['places','itinerary_versions','itinerary_entries','trip_history','atlas_marks','expense_versions','expenses','expense_shares','settlements','place_votes'] if query("SELECT to_regclass('public."+table+"') IS NOT NULL")=='t']
     return {table:int(query('SELECT count(*) FROM '+table)) for table in present}
 db=container('db');app=container('app')
 deadline=time.monotonic()+30

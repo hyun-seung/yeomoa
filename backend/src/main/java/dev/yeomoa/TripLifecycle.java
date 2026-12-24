@@ -57,6 +57,7 @@ final class TripLifecycle {
             UPDATE tasks SET assignee_id=NULL,version=version+1
             WHERE trip_id=? AND assignee_id=? AND NOT deleted
             """,trip,target);
+        db.update("DELETE FROM place_votes WHERE trip_id=? AND user_id=?",trip,target);
         HistoryService.memberChanged(db,trip,actor,target,removing?"removed":"left");
         // Only a completion flag may be replayed after the caller loses access.
         return MutationService.Reply.of(200,Map.of(removing?"removed":"left",true),

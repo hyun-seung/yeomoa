@@ -13,7 +13,7 @@ import {createApp} from '../server/index.mjs';
 import {digest} from '../server/security.mjs';
 
 const presentation = await readFile(new URL('../public/presentation.js', import.meta.url), 'utf8');
-const scripts = ['reminders.js', 'preparation.js', 'app.js'];
+const scripts = ['reminders.js', 'preparation.js', 'pending.js', 'itinerary.js', 'places.js', 'app.js'];
 const sources = await Promise.all(scripts.map(name => readFile(new URL('../public/'+name, import.meta.url), 'utf8')));
 const client = [presentation, ...sources].join('\n');
 
@@ -511,6 +511,30 @@ test('home bookings use each local calendar and resolved zones, keep unknown tim
   assert.deepEqual(Array.from(result.ordered),['tokyo-today','la-today','undecided']);
   assert.deepEqual(Array.from(result.unsupported),['unsupported']);
   assert.match(result.yearOne,/^1\. 1\. 1/);
+});
+
+test('a denied trip collection clears access through the gateway, a missing item does not', async () => {
+  const gateway = await readFile(new URL('../scripts/mac-mini/gateway.conf.in',import.meta.url),'utf8');
+  const [,local,proxied] = gateway.match(/sub_filter '(\/api\/)' '([^']+)'/);
+  for (const prefix of [local,proxied]) {
+    const stub = {addEventListener(){}};
+    let lost = 0;
+    const request = runInNewContext(client.replace('void start();','').replaceAll(local,prefix)+`
+      state.trip={id:'t',role:'editor'};
+      state.historyEnabled=true;
+      historyAccessLost=onLost;
+      api
+    `, {window:stub,document:{...stub,querySelector:()=>stub},location:{hash:'#trip/t/map'},
+      onLost:()=>lost++,fetch:async()=>({ok:false,status:404,json:async()=>({error:{code:'NOT_FOUND'}})})});
+    for (const path of ['other/places','t/places/p','t/itinerary/i']) {
+      await assert.rejects(request(prefix+'trips/'+path),{status:404});
+    }
+    assert.equal(lost,0);
+    for (const path of ['t/places','t/itinerary']) {
+      await assert.rejects(request(prefix+'trips/'+path),{status:404});
+    }
+    assert.equal(lost,2);
+  }
 });
 
 // Exercise the real XHR, permission refresh, queue and delete handlers without a live account.

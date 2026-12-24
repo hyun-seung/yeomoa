@@ -19,14 +19,9 @@ let toastTimer;
 const intents = new Map();
 const uploadQueues = new Map();
 let activeUpload;
-let placeFilter = 'all';
-let placeSearch = '';
-let placesTrip;
-const pendingPlaceWrites = new Map();
-const pendingItineraryWrites = new Map();
-let selectedDay = '';
-let routeMode = 'auto';
-let itineraryTrip;
+
+const placeWrites = globalThis.createYeomoaPendingWrites(state, 'places');
+const pendingPlaceWrites = placeWrites.entries;
 let disposeMap;
 let invitationDialog;
 let invitationExpiryTimer;
@@ -72,8 +67,8 @@ async function api(path, {method='GET', body, key, signal} = {}) {
     if (identity===identityId && view===loadId && state.trip && state.historyEnabled &&
         method==='GET' && [403,404].includes(response.status) &&
         currentRoute().tripId===state.trip.id &&
-        path.startsWith(`/api/trips/${state.trip.id}/`) &&
-        /^\/api\/trips\/[^/]+\/(tasks|members|places|reservations|itinerary)$/.test(path)) {
+        ['tasks','members','places','reservations','itinerary'].some(resource =>
+          path === `/api/trips/${state.trip.id}/${resource}`)) {
       historyAccessLost();
     }
     if(identity===identityId&&view===loadId&&[401,403,404].includes(response.status)&&/\/trips\/[a-zA-Z0-9-]+$/.test(path)) void globalThis.YeomoaOffline?.clear().catch(()=>{});
@@ -102,8 +97,8 @@ function clearIdentity(purge=true) {
   stopUpload();
   if (dialog.open) dialog.close();
   document.querySelector('#dialog-content').replaceChildren();
-  try {if(state.user)sessionStorage.removeItem('yeomoa-places:'+state.user.id);}catch{}
-  try {if(state.user)sessionStorage.removeItem('yeomoa-itinerary:'+state.user.id);}catch{}
+  placeWrites.clear();
+  itineraryUI.reset();
   for (const key of uploadQueues.keys()) { try { sessionStorage.removeItem('yeomoa-upload:' + key); } catch {} }
   uploadQueues.clear();
   tripFilter='all';
@@ -123,8 +118,7 @@ function clearIdentity(purge=true) {
   state.tripExportEnabled=false;
   reminders.reset();
   state.invitationManagementEnabled=false;
-  pendingPlaceWrites.clear(); placeFilter='all'; placeSearch=''; placesTrip=null;
-  pendingItineraryWrites.clear();selectedDay='';routeMode='auto';itineraryTrip=null;
+  placeList.reset(); state.placeVotesEnabled=false;
   filter = 'all';
   showOwners = false;
 }
@@ -507,46 +501,56 @@ function renderTrip() {
   content.innerHTML=readOnly+ticket()+tripTools()+`<div class="columns"><section class="panel">${section('prep','출발 전 할 일')}${ready?progressBlock():''}${taskList}${canWrite()?button('add-task',icon('plus')+'할 일 추가','add')+(!state.tasks.length&&templates?`<div class="prep-start">${templates}</div>`:''):`<a class="add" href="${tripHref('prep')}">준비 전체 보기 ${icon('right')}</a>`}</section><section class="panel">${section('bookings','다가오는 예약')}<div class="bookings">${resourceMessage('reservations','예약')}${bookingsReady?(bookings.length?bookings.map(bookingRow).join(''):empty('다가오는 예약이 없어요.','예약의 현지 날짜와 취소 상태를 기준으로 보여드려요.')):''}</div>${state.itineraryEnabled?`<a class="add" href="${tripHref('schedule')}" data-first-day="true">${icon('schedule')}첫날 일정 보기 ${icon('right')}</a>`:`<a class="add" href="${tripHref('bookings')}">예약 전체 보기 ${icon('right')}</a>`}</section></div>`+(state.placesEnabled?`<section class="saved">${section('map','저장한 장소',state.resources.places?.status==='ready'?state.places.length:'')}${resourceMessage('places','장소')}${state.resources.places?.status==='ready'?(state.places.length?`<div class="gallery">${state.places.slice(0,4).map(homePlace).join('')}</div>`:empty('첫 장소를 모아 보세요.','이름만 적어도 저장할 수 있어요.',`<a class="text-link" href="${tripHref('map')}">장소 열기 ${icon('right')}</a>`)):''}</section>`:'');
 }
 
+const placeList = globalThis.createYeomoaPlaces({
+  state, api, canWrite, expired, toast, button, empty, placeArt, placeCategories,
+  day: () => itineraryUI.day, reload: () => loadView(), refreshMap: refreshPlaceMap,
+});
+
+function mountPlaceMap(panel) {
+  disposeMap = YeomoaMaps.mount(panel,{
+    places:state.places, day:itineraryUI.day, entries:state.itinerary?.entries || [], canWrite:canWrite(),
+    config:async () => {
+      try { return await api('/api/maps-config'); }
+      catch (error) { expired(error); throw error; }
+    },
+    onLink:showPlaceForm,
+  });
+}
+
+function refreshPlaceMap() {
+  const panel = content.querySelector('#google-map-panel');
+  if (!panel) return;
+  const route = content.querySelector('.day-route');
+  if (route && state.itinerary) {
+    const {day,mode} = itineraryUI;
+    const open = route.open;
+    const updated = YeomoaMaps.dayRoute(state.itinerary.entries,state.places,day,mode);
+    route.outerHTML = YeomoaMaps.routeHtml(updated,day,mode);
+    content.querySelector('.day-route').open = open;
+  }
+  const wasOpen = !panel.querySelector('[data-map="workspace"]').hidden;
+  closeMap();
+  mountPlaceMap(panel);
+  if (wasOpen) panel.querySelector('[data-map="status"]').textContent =
+    '저장 장소가 바뀌어 지도를 닫았어요. 최신 장소를 지도에서 보려면 다시 열어 주세요.';
+}
+
 function renderPlaces() {
   closeMap();
-  if(state.itinerary)chooseInitialDay();
+  if(state.itinerary)itineraryUI.chooseInitialDay();
   const pending=[...pendingPlaceWrites].filter(([context])=>context.startsWith(`place:${state.trip.id}:`));
   content.innerHTML=heading('YOUR PLACES','가고 싶은 곳부터 모아요.','날짜가 미정이어도 함께 모아두세요.',canWrite()?button('add-place',icon('plus')+'장소 추가'):'')+
     atlasLink(state.trip)+
     (!canWrite()?'<p class="notice">열람 권한이에요. 장소를 볼 수 있으며 추가·수정·삭제는 할 수 없어요.</p>':'')+
     (pending.length?`<div class="notice"><p>결과를 확인하지 못한 요청이 있어요. 같은 요청으로 다시 확인해 주세요.</p>${pending.map(([context,request])=>`<button type="button" class="secondary" data-action="resume-place" data-id="${esc(context.split(':').at(-1))}">${esc(request.draft.name)} · 결과 확인</button>`).join('')}</div>`:'')+
-    (state.mapsEnabled&&state.itinerary?`<section class="maps-day"><label>길찾기할 날짜<input id="maps-day" type="date" min="0001-01-01" max="9999-12-31" required value="${selectedDay}"></label><a class="text-link" href="${tripHref('schedule')}">같은 날짜의 일정으로 ${icon('arrow')}</a></section>${YeomoaMaps.routeHtml(YeomoaMaps.dayRoute(state.itinerary.entries,state.places,selectedDay,routeMode),selectedDay,routeMode)}`:'')+
+    (state.mapsEnabled&&state.itinerary?`<section class="maps-day"><label>길찾기할 날짜<input id="maps-day" type="date" min="0001-01-01" max="9999-12-31" required value="${itineraryUI.day}"></label><a class="text-link" href="${tripHref('schedule')}">같은 날짜의 일정으로 ${icon('arrow')}</a></section>${YeomoaMaps.routeHtml(YeomoaMaps.dayRoute(state.itinerary.entries,state.places,itineraryUI.day,itineraryUI.mode),itineraryUI.day,itineraryUI.mode)}`:'')+
     (state.mapsEnabled?'<section id="google-map-panel" class="panel google-map-panel" aria-label="선택형 Google 지도"></section>':'')+
-    `<section class="panel places-panel"><div class="places-toolbar"><label class="place-search">저장한 장소 검색<input id="place-search" type="search" maxlength="200" placeholder="이름 또는 주소" value="${esc(placeSearch)}" aria-controls="place-results"></label>${button('clear-places','검색·필터 초기화','secondary')}<div class="filter-row" aria-label="장소 종류 필터">${[['all','전체'],...Object.entries(placeCategories)].map(([value,label])=>`<button class="chip" type="button" data-action="place-filter" data-value="${value}" aria-pressed="${placeFilter===value}">${label}</button>`).join('')}</div></div><p class="hint">직접 입력한 공동 장소예요. 일정에 여러 번 배치해도 장소는 그대로 보관해요. 실제 방문 기록과는 별개예요.</p><div id="place-results" aria-live="polite"></div></section>`;
-  renderPlaceResults();
-  if(state.mapsEnabled)disposeMap=YeomoaMaps.mount(document.querySelector('#google-map-panel'),{places:state.places,day:selectedDay,entries:state.itinerary?.entries||[],canWrite:canWrite(),config:async()=>{try{return await api('/api/maps-config');}catch(error){expired(error);throw error;}},onLink:(id,googleId)=>showPlaceForm(id,googleId)});
-}
-
-function renderPlaceResults() {
-  const query=placeSearch.trim().toLocaleLowerCase('ko-KR');
-  const rows=state.places.filter(place=>(placeFilter==='all'||place.category===placeFilter)&&(!query||[place.name,place.address||''].some(value=>value.toLocaleLowerCase('ko-KR').includes(query))));
-  document.querySelector('#place-results').innerHTML=`<p class="hint" role="status">${rows.length}곳 표시 · 전체 ${state.places.length}곳</p>`+
-    (rows.length?`<ul class="place-list">${rows.map(place=>`<li class="place-card" id="place-${place.id}" tabindex="-1"><div class="place-illustration">${placeArt(place)}</div><div class="place-info"><span class="section-kicker">${placeCategories[place.category]}</span><h2>${esc(place.name)}</h2><p class="place-address">${icon('pin')}${esc(place.address||'주소 미입력')}</p><small>저장한 사람 · ${esc(place.creatorName)} · 직접 입력${place.googlePlaceId?' · Google Place ID 연결':''}</small>${state.itinerary?`<small>${selectedDay} 일정 · ${state.itinerary.entries.filter(row=>row.day===selectedDay).map((row,i)=>row.placeId===place.id?i+1:null).filter(Boolean).join(', ')||'미배치'}</small>`:''}<div class="place-actions">${state.mapsEnabled?YeomoaMaps.placeLinks(place):`<a class="text-link" href="https://www.google.com/maps/search/?api=1&amp;query=${encodeURIComponent([place.name,place.address].filter(Boolean).join(' '))}" target="_blank" rel="noopener noreferrer" aria-label="${esc(place.name)} · Google Maps에서 검색 (새 탭)">Google Maps에서 검색 ↗</a>`}${canWrite()&&state.itineraryEnabled?`<button type="button" class="secondary" data-action="plan-place" data-id="${place.id}">일정에 추가</button>`:''}${canWrite()?`<button type="button" class="secondary" data-action="edit-place" data-id="${place.id}" aria-label="${esc(place.name)} 수정">수정</button>`:''}</div></div></li>`).join('')}</ul>`:
-      empty(state.places.length?'검색 조건에 맞는 장소가 없어요.':'첫 장소를 모아 보세요.',state.places.length?'이름·주소나 종류 필터를 바꿔 보세요.':'이름만 적어도 저장할 수 있어요.',state.places.length?button('clear-places','검색·필터 초기화','secondary'):canWrite()?button('add-place','장소 추가'):''));
+    '<section class="panel places-panel"></section>';
+  placeList.mount(content.querySelector('.places-panel'));
+  if (state.mapsEnabled) mountPlaceMap(content.querySelector('#google-map-panel'));
 }
 
 const placeContext=(trip,id)=>`place:${trip}:${id||'new'}`;
-function rememberPlaceWrites() {
-  try {
-    const key='yeomoa-places:'+state.user.id;
-    if(pendingPlaceWrites.size)sessionStorage.setItem(key,JSON.stringify([...pendingPlaceWrites]));else sessionStorage.removeItem(key);
-  } catch { /* This tab still retains the request when browser session storage is unavailable. */ }
-}
-function restorePlaceWrites() {
-  if(!state.user)return;
-  try {
-    const saved=JSON.parse(sessionStorage.getItem('yeomoa-places:'+state.user.id)||'[]');
-    for(const [context,request] of saved) {
-      const prefix='/api/trips/';
-      if(typeof context==='string'&&typeof request.path==='string'&&request.path.startsWith(prefix)&&/^[a-zA-Z0-9-]+\/places(?:\/[a-zA-Z0-9-]+)?$/.test(request.path.slice(prefix.length))&&['POST','PUT','DELETE'].includes(request.method)&&typeof request.key==='string'&&request.body&&request.draft)pendingPlaceWrites.set(context,request);
-    }
-  } catch { /* Invalid or unavailable browser storage does not replace server state. */ }
-}
 function showPlaceForm(id,googleId) {
   const pending=pendingPlaceWrites.get(placeContext(state.trip.id,id));
   const place={...(pending?.draft||state.places.find(row=>row.id===id)||{})};
@@ -573,12 +577,12 @@ async function savePlace(form,operation) {
     const method=deleting?'DELETE':id?'PUT':'POST';
     pending={path,method,body,key:intentKey(context,path,method,body),draft:{name:form.elements.name.value,category:form.elements.category.value,address:form.elements.address.value,googlePlaceId:form.elements.googlePlaceId?.value||null,version:form.dataset.version}};
   }
-  pendingPlaceWrites.set(context,pending);rememberPlaceWrites();
+  pendingPlaceWrites.set(context,pending);placeWrites.persist();
   setBusy(form,true);
   try {
     await api(pending.path,pending);
     if(identity!==identityId)return;
-    pendingPlaceWrites.delete(context);rememberPlaceWrites();intents.delete(context);
+    pendingPlaceWrites.delete(context);placeWrites.persist();intents.delete(context);
     if(!form.isConnected)return;
     setBusy(form,false);closeDialog();
     toast(pending.method==='DELETE'?'장소를 삭제했어요.':'장소를 저장했어요.');await loadView();
@@ -587,7 +591,7 @@ async function savePlace(form,operation) {
     if(error.code==='NETWORK'||error.status>=500||error.code==='REQUEST_TIMEOUT') {
       if(form.isConnected){setBusy(form,false);lockPendingPlace(form);}
     } else {
-      pendingPlaceWrites.delete(context);rememberPlaceWrites();
+      pendingPlaceWrites.delete(context);placeWrites.persist();
       if(!form.isConnected)return;
       setBusy(form,false);
       if(form.dataset.pending==='true') {
@@ -597,133 +601,6 @@ async function savePlace(form,operation) {
       formError(form,error);
     }
   }
-}
-
-const itineraryPath = trip => `/api/trips/${trip}/itinerary`;
-function rememberItineraryWrites() {
-  try {
-    const key='yeomoa-itinerary:'+state.user.id;
-    if(pendingItineraryWrites.size)sessionStorage.setItem(key,JSON.stringify([...pendingItineraryWrites]));else sessionStorage.removeItem(key);
-  } catch { /* The exact request remains in this tab when storage is unavailable. */ }
-}
-function restoreItineraryWrites() {
-  if(!state.user)return;
-  try {
-    for(const [trip,request] of JSON.parse(sessionStorage.getItem('yeomoa-itinerary:'+state.user.id)||'[]')) {
-      if(/^[a-zA-Z0-9-]+$/.test(trip)&&typeof request.path==='string'&&request.path.startsWith(itineraryPath(trip))&&/^(?:\/[a-zA-Z0-9-]+)?$/.test(request.path.slice(itineraryPath(trip).length))&&['POST','PUT','DELETE'].includes(request.method)&&typeof request.key==='string'&&request.body&&request.draft)pendingItineraryWrites.set(trip,request);
-    }
-  } catch { /* Browser storage is never treated as current server data. */ }
-}
-function itineraryDays() {
-  return [...new Set([...state.itinerary.entries.map(row=>row.day),...state.itinerary.reservations.flatMap(row=>[row.startLocal?.slice(0,10),row.endLocal?.slice(0,10)]).filter(Boolean)])].sort();
-}
-function chooseInitialDay() {
-  if(itineraryTrip!==state.trip.id) {selectedDay='';routeMode='auto';itineraryTrip=state.trip.id;}
-  if(!selectedDay) {
-    const now=new Date();
-    selectedDay=state.trip.startDate||itineraryDays()[0]||`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
-  }
-}
-function planPlaceInfo(row) {
-  if(!row.placeId)return '독립 일정';
-  if(row.placeDeleted)return `삭제된 장소 · 배치 당시 ${row.placeName} · 일정은 유지돼요`;
-  return row.currentPlaceName!==row.placeName?`배치 당시 ${row.placeName} · 현재 장소 이름 ${row.currentPlaceName}`:`저장 장소 · ${row.placeName}`;
-}
-function fixedReservations() {
-  return state.itinerary.reservations.flatMap(row=>['start','end'].filter(edge=>row[edge+'Local']?.slice(0,10)===selectedDay).map(edge=>({row,edge,local:row[edge+'Local'],zone:row[edge+'Zone']}))).sort((a,b)=>a.local.localeCompare(b.local)||a.row.id.localeCompare(b.row.id)||a.edge.localeCompare(b.edge));
-}
-function renderSchedule() {
-  closeMap();
-  chooseInitialDay();
-  const entries=state.itinerary.entries.filter(row=>row.day===selectedDay),fixed=fixedReservations(),pending=pendingItineraryWrites.get(state.trip.id);
-  const outside=state.trip.startDate&&(selectedDay<state.trip.startDate||selectedDay>state.trip.endDate);
-  const nearby=Array.from({length:7},(_,i)=>shiftDay(selectedDay,i-3)).filter(Boolean);
-  const known=itineraryDays();
-  const endpointLabel=(row,edge)=>row.type==='flight'?(edge==='start'?'출발':'도착'):edge==='start'?'시작':'종료';
-  content.innerHTML=heading('A DAY, WELL PLANNED','하루의 동선을 한눈에.','고정된 예약과 직접 정한 하루의 순서를 확인하세요.',canWrite()?button('add-plan',icon('plus')+'일정 추가'):'')+
-    tripTools(true)+reminderSettings()+
-    (!canWrite()?'<p class="notice">열람 권한이에요. 일정과 예약을 볼 수 있으며 변경은 할 수 없어요.</p>':'')+
-    (pending?`<div class="notice"><p>결과를 확인하지 못한 일정 요청이 있어요. 같은 요청을 다시 확인해 주세요.</p>${button('resume-plan','저장 결과 확인','secondary')}</div>`:'')+
-    `<section class="date-navigation" aria-label="일정 날짜 선택"><div class="date-controls"><button class="secondary" type="button" data-action="previous-day" ${!shiftDay(selectedDay,-1)?'disabled':''} aria-label="이전 날짜">←</button><label>날짜 선택<input id="itinerary-day" type="date" min="0001-01-01" max="9999-12-31" value="${selectedDay}" required></label><button class="secondary" type="button" data-action="next-day" ${!shiftDay(selectedDay,1)?'disabled':''} aria-label="다음 날짜">→</button>${known.length?`<label>일정·예약 있는 날짜<select id="itinerary-known-day"><option value="">날짜로 바로 이동</option>${known.map(day=>`<option value="${day}">${day}${state.trip.startDate&&(day<state.trip.startDate||day>state.trip.endDate)?' · 여행 기간 밖':''}</option>`).join('')}</select></label>`:''}</div><div class="day-tabs" aria-label="선택일 앞뒤 날짜">${nearby.map(day=>`<button class="day-tab" type="button" data-action="select-day" data-day="${day}" aria-pressed="${day===selectedDay}"><small>${day.slice(0,4)}</small><strong>${day.slice(5).replace('-','.')}<span>${['일','월','화','수','목','금','토'][new Date(day+'T12:00:00Z').getUTCDay()]}</span></strong></button>`).join('')}</div></section>`+
-    (!state.trip.startDate?`<p class="notice">여행 날짜는 미정이에요. 위에서 날짜를 골라 일정을 먼저 만들 수 있어요. ${canWrite()?button('edit-trip','여행 날짜 정하기','secondary'):''}</p>`:outside?'<p class="notice">여행 기간 밖의 날짜예요. 기존 일정과 예약은 날짜 변경 후에도 여기에 유지돼요.</p>':'')+
-    `<details class="panel day-summary"><summary>${selectedDay} · 하루 요약 <strong>계획 ${entries.length}개 · 예약 시각 ${fixed.length}개</strong></summary><p class="hint">직접 정한 번호와 현지 시각이에요. 시각을 바꿔도 자동 정렬하지 않아요.</p>${entries.length?`<ol>${entries.map((row,index)=>`<li><button type="button" class="text-link" data-action="inspect-plan" data-id="${row.id}">${index+1}. ${esc(row.title)}</button><small>${esc(globalThis.YeomoaMaps?YeomoaMaps.timeLabel(row):row.localTime||'시각 미정')}</small><small>${esc(planPlaceInfo(row))}</small></li>`).join('')}</ol>`:'<p>이 날짜에 직접 정한 일정이 없어요.</p>'}<a class="text-link" href="${tripHref('map')}">${selectedDay} 지도·동선 보기 ${icon('arrow')}</a><p class="hint">고정 예약은 아래에서 별도로 확인해요. 번호에 넣거나 장소로 변환하지 않아요.</p></details>`+
-    (globalThis.YeomoaMaps?YeomoaMaps.guidanceHtml(YeomoaMaps.scheduleGuidance(state.itinerary.entries,state.itinerary.reservations,selectedDay),id=>`${tripHref('schedule')}/${id}`,id=>`${tripHref('bookings')}/${id}`):'')+
-    (state.mapsEnabled?YeomoaMaps.routeHtml(YeomoaMaps.dayRoute(state.itinerary.entries,state.places,selectedDay,routeMode),selectedDay,routeMode):'')+
-    `<div class="schedule-layout"><section><div class="section-heading"><h2>${selectedDay} <span>하루 일정</span></h2>${button('refresh-schedule','최신 내용 새로고침','secondary')}</div><section class="fixed-reservations" aria-labelledby="fixed-heading"><h3 id="fixed-heading">고정 예약 <small>${fixed.length}개 시각</small></h3><p class="hint">각 출발·도착 또는 시작·종료의 현지 날짜에 표시해요. 서로 다른 타임존의 시각을 시간순 동선으로 해석하지 마세요. 변경은 예약 상세에서 해요.</p>${fixed.length?`<ul class="fixed-list">${fixed.map(({row,edge,local,zone})=>`<li class="fixed-card ${row.bookingStatus==='cancelled'?'is-cancelled':''}"><div><span class="pill ${row.bookingStatus==='cancelled'?'':'orange'}">${row.bookingStatus==='cancelled'?'취소 · 진행하지 않는 예약':'고정 예약'} · ${bookingNames[row.bookingStatus]}</span><h4>${esc(row.title)} · ${endpointLabel(row,edge)}</h4><p><time datetime="${esc(local)}">${esc(local.replace('T',' '))}</time> · ${esc(zone)}</p>${row.startLocal&&row.endLocal?`<small>전체: ${esc(row.startLocal.replace('T',' '))} (${esc(row.startZone)}) → ${esc(row.endLocal.replace('T',' '))} (${esc(row.endZone)})</small>`:'<small>다른 끝의 시각은 미정이에요.</small>'}</div><a class="text-link" href="${tripHref('bookings')}/${row.id}">예약·자료 보기 ${icon('arrow')}</a></li>`).join('')}</ul>`:'<p class="hint">이 날짜에 고정된 예약 시각이 없어요.</p>'}</section><div class="section-heading"><h3>직접 정한 순서 <small>${entries.length}개</small></h3><span class="hint">시간 미정도 가능해요</span></div>${entries.length?`<ol class="timeline">${entries.map((row,index)=>`<li id="plan-${row.id}" tabindex="-1"><time>${row.localTime||'미정'}</time><span class="timeline-line" aria-hidden="true"></span><article class="timeline-card"><span class="timeline-icon">${icon(row.placeId?'pin':'schedule')}</span><div class="timeline-body"><span class="pill">조정 가능 · ${index+1}번째</span><h3>${esc(row.title)}</h3><p>${esc(planPlaceInfo(row))}</p><p>${row.zone?`현지 시각 · ${esc(row.zone)}`:'시간 미정'}${row.durationMinutes?` · ${row.durationMinutes}분`:''}</p>${state.mapsEnabled&&row.placeId&&!row.placeDeleted&&state.places.find(place=>place.id===row.placeId)?YeomoaMaps.placeLinks(state.places.find(place=>place.id===row.placeId)):''}${row.placeId&&!row.placeDeleted?`<a class="text-link" href="${tripHref('map')}">같은 날짜 지도 보기 ${icon('arrow')}</a>`:''}${canWrite()?`<div class="plan-actions"><button class="secondary" type="button" data-action="edit-plan" data-id="${row.id}" aria-label="${esc(row.title)} · 수정·날짜 이동">수정·날짜 이동</button><button class="secondary" type="button" data-action="plan-up" data-id="${row.id}" ${index===0?'disabled':''} aria-label="${esc(row.title)} · 위로">↑ 위로</button><button class="secondary" type="button" data-action="plan-down" data-id="${row.id}" ${index===entries.length-1?'disabled':''} aria-label="${esc(row.title)} · 아래로">↓ 아래로</button></div>`:''}</div></article></li>`).join('')}</ol>`:empty('아직 정한 일정이 없어요.','저장한 장소를 넣거나 이동·식사·휴식의 이름을 적어 보세요.',canWrite()?button('add-plan','이 날짜에 일정 추가','secondary'):'')}</section><aside class="panel day-overview"><span class="section-kicker">DAY OVERVIEW</span><h2>${entries.length}개의 계획</h2><p>직접 정한 순서는 시각을 바꿔도 유지돼요. 다른 날짜로 옮기면 그날 맨 뒤에 추가해요.</p><a class="text-link" href="${tripHref('map')}">모아둔 장소 보기 ${icon('arrow')}</a><p class="hint">예정 일정이에요. 장소를 삭제하거나 방문 완료로 바꾸지 않아요.</p></aside></div>`+
-    `<details class="unscheduled-reservations"><summary>시각이 미정인 예약 ${state.itinerary.reservations.filter(row=>!row.startLocal&&!row.endLocal).length}개</summary><p class="hint">날짜에 배치하지 않아요. 시작이나 종료 시각을 예약 상세에서 정하면 해당 현지 날짜에 나타나요.</p>${state.itinerary.reservations.filter(row=>!row.startLocal&&!row.endLocal).map(row=>`<p><a class="text-link" href="${tripHref('bookings')}/${row.id}">${esc(row.title)} · ${bookingNames[row.bookingStatus]} · 예약·자료 보기</a></p>`).join('')}</details>`;
-}
-function showPlanForm(id,placeId,draft) {
-  const pending=pendingItineraryWrites.get(state.trip.id);
-  if(pending)return showPendingPlan(pending);
-  const row={...(state.itinerary.entries.find(row=>row.id===id)||{}),...(draft||{})},place=state.places.find(row=>row.id===placeId);
-  const selected=row.placeId||placeId||'';
-  const options=state.places.map(place=>`<option value="${place.id}" ${place.id===selected?'selected':''}>${esc(place.name)}</option>`).join('');
-  const unavailable=selected&&!state.places.some(place=>place.id===selected);
-  showDialog(id?'일정 수정·날짜 이동':'하루에 일정을 더해요.',`<p>저장 장소를 다시 배치하거나 독립 일정을 만들어요. 시간을 정하면 현지 IANA 타임존도 직접 확인해 주세요.</p><form id="itinerary-form" data-trip-id="${state.trip.id}" data-entry-id="${id||''}" data-version="${state.itinerary.version}"><div class="form-fields"><label>일정 이름<input name="title" required maxlength="100" value="${esc(row.title||place?.name)}"></label><label>날짜<input name="day" type="date" min="0001-01-01" max="9999-12-31" required value="${row.day||selectedDay}"></label><label>저장 장소 · 선택<select name="placeId"><option value="">독립 일정 · 이동·식사·휴식 등</option>${unavailable?`<option value="${esc(selected)}" selected>삭제된 장소 · ${esc(row.placeName)}</option>`:''}${options}</select></label><p class="hint">장소 이름이 바뀌어도 일정 이름과 배치 당시 이름은 유지돼요. 연결을 바꿀 때 이름도 직접 확인하세요.</p><div class="date-fields"><label>현지 시각 · 선택<input name="localTime" type="time" value="${esc(row.localTime)}"></label><label>IANA 타임존 · 시각 입력 시 필수<input name="zone" maxlength="100" placeholder="Asia/Seoul" value="${esc(row.zone)}" autocomplete="off"></label></div><label>소요 시간 · 선택 (분)<input name="durationMinutes" type="number" min="1" max="1440" step="1" value="${row.durationMinutes||''}"></label></div>${id?`<div class="delete-confirm" hidden><p>이 예정 일정만 삭제할까요? 저장 장소와 예약은 유지돼요.</p><button class="secondary danger" type="submit" name="operation" value="delete">삭제 확정</button>${button('cancel-delete','삭제 취소','secondary')}</div>`:''}${formEnd(id?'수정 저장':'추가하기',id?button('delete-plan','일정 삭제','text-link danger'):'')}</form>`);
-}
-function desiredOrder(entries,id,direction) {
-  const ids=entries.map(row=>row.id),index=ids.indexOf(id),next=index+direction;
-  if(index<0||next<0||next>=ids.length)return null;
-  [ids[index],ids[next]]=[ids[next],ids[index]];return ids;
-}
-function showPlanOrder(id,direction) {
-  const pending=pendingItineraryWrites.get(state.trip.id);if(pending)return showPendingPlan(pending);
-  const entries=state.itinerary.entries.filter(row=>row.day===selectedDay),ids=desiredOrder(entries,id,direction);if(!ids)return;
-  showDialog('하루 순서 변경',`<p>‘${esc(entries.find(row=>row.id===id).title)}’을 ${direction<0?'위':'아래'}로 옮겨요.</p><form id="itinerary-form" data-trip-id="${state.trip.id}" data-mode="order" data-entry-id="${id}" data-direction="${direction}" data-day="${selectedDay}" data-ids="${esc(JSON.stringify(ids))}" data-version="${state.itinerary.version}"><ol>${ids.map(id=>`<li>${esc(entries.find(row=>row.id===id).title)}</li>`).join('')}</ol>${formEnd('이 순서 저장')}</form>`);
-}
-function showPendingPlan(pending) {
-  showDialog('저장 결과를 다시 확인해요.',`<p>응답을 확인하지 못한 요청이에요. 입력을 바꾸지 않고 같은 키로 확인하므로 중복 저장을 막아요. 창을 닫거나 새로고침해도 이 탭에서 이어 확인할 수 있어요.</p><form id="itinerary-form" data-trip-id="${state.trip.id}" data-pending="true"><p>${esc(pending.draft.title||'하루 순서 변경')} · ${esc(pending.draft.day)}</p>${formEnd('같은 요청 다시 확인')}</form>`);
-}
-async function savePlan(form,operation) {
-  if(form.dataset.conflict==='true'){form.querySelector('.form-error').textContent='최신 내용과 저장 기준을 직접 선택해 주세요.';return;}
-  const trip=form.dataset.tripId,identity=identityId;
-  let pending=pendingItineraryWrites.get(trip);
-  if(!pending) {
-    const id=form.dataset.entryId,ordering=form.dataset.mode==='order',deleting=operation==='delete';
-    const body=ordering?{version:Number(form.dataset.version),day:form.dataset.day,ids:JSON.parse(form.dataset.ids)}:deleting?{version:Number(form.dataset.version)}:{version:Number(form.dataset.version),title:form.elements.title.value,day:form.elements.day.value,placeId:form.elements.placeId.value||null,localTime:form.elements.localTime.value||null,zone:form.elements.zone.value||null,durationMinutes:form.elements.durationMinutes.value?Number(form.elements.durationMinutes.value):null};
-    const draft=ordering?{day:body.day,title:'하루 순서 변경'}:deleting?{title:form.elements.title.value,day:form.elements.day.value}:body;
-    if(deleting)Object.assign(draft,{placeId:form.elements.placeId.value||null,localTime:form.elements.localTime.value||null,zone:form.elements.zone.value||null,durationMinutes:form.elements.durationMinutes.value?Number(form.elements.durationMinutes.value):null});
-    pending={path:itineraryPath(trip)+(ordering?'/order':id?'/'+id:''),method:deleting?'DELETE':ordering||id?'PUT':'POST',body,key:crypto.randomUUID(),draft,entryId:id,direction:ordering?Number(form.dataset.direction):null};
-  }
-  pendingItineraryWrites.set(trip,pending);rememberItineraryWrites();setBusy(form,true);
-  try {
-    await api(pending.path,pending);
-    if(identity!==identityId)return;
-    pendingItineraryWrites.delete(trip);rememberItineraryWrites();
-    if(pending.draft.day)selectedDay=pending.draft.day;
-    if(form.isConnected){setBusy(form,false);closeDialog();}
-    toast('일정을 저장했어요.');await loadView();
-  } catch(error) {
-    if(identity!==identityId)return;
-    const uncertain=error.code==='NETWORK'||error.status>=500||error.code==='REQUEST_TIMEOUT';
-    if(!uncertain){pendingItineraryWrites.delete(trip);rememberItineraryWrites();}
-    if(!form.isConnected)return;
-    setBusy(form,false);
-    if(uncertain)showPendingPlan(pending);
-    else if(form.dataset.pending==='true') {
-      // A definitive rejection of a restored request keeps its draft available for explicit reapplication.
-      if(expired(error))return;
-      if(pending.path.endsWith('/order')) {
-        showDialog('하루 순서 변경 충돌',`<form id="itinerary-form" data-trip-id="${trip}" data-mode="order" data-entry-id="${esc(pending.entryId)}" data-direction="${pending.direction}" data-day="${pending.body.day}" data-ids="${esc(JSON.stringify(pending.body.ids))}" data-version="${pending.body.version}"><p>요청한 날짜: ${pending.body.day} · 요청한 순서를 유지했어요. 최신 내용을 보고 같은 방향의 이동을 다시 준비하세요.</p>${formEnd('이 순서 저장')}</form>`);
-        formError(document.querySelector('#itinerary-form'),error);
-      } else {const id=pending.method==='POST'?null:pending.path.split('/').at(-1);showPlanForm(id,null,pending.draft);formError(document.querySelector('#itinerary-form'),error);}
-    } else formError(form,error);
-  }
-}
-async function latestPlan(form) {
-  const identity=identityId;setBusy(form,true);
-  try {
-    const data=await api(itineraryPath(form.dataset.tripId));if(identity!==identityId||!form.isConnected)return;
-    state.itinerary=data;form.dataset.latestVersion=data.version;
-    const rows=data.entries,entry=rows.find(row=>row.id===form.dataset.entryId);
-    const missing=form.dataset.entryId&&form.dataset.mode!=='order'&&!entry;
-    const desired=form.dataset.mode==='order'?desiredOrder(rows.filter(row=>row.day===form.dataset.day),form.dataset.entryId,Number(form.dataset.direction)):null;
-    if(desired)form.dataset.latestIds=JSON.stringify(desired);
-    const box=form.querySelector('.conflict-box');box.hidden=false;
-    box.innerHTML=`<h3>최신 일정 · 버전 ${data.version}</h3><p>내 입력은 유지했어요. 날짜와 순서를 비교한 뒤 직접 다시 저장하세요.</p><ul>${rows.map(row=>`<li>${esc(row.day)} · ${row.position+1}번째 · ${esc(row.title)} · ${esc(row.localTime||'시간 미정')} ${esc(row.zone||'')}${row.durationMinutes?` · ${row.durationMinutes}분`:''}<br>${esc(planPlaceInfo(row))}</li>`).join('')}</ul>${missing?'<p>이 일정은 삭제되었어요. 창을 닫고 새 일정으로 추가해 주세요.</p>':form.dataset.mode==='order'&&!desired?'<p>옮길 항목이나 이웃 순서가 달라졌어요. 창을 닫고 최신 순서에서 다시 선택해 주세요.</p>':button('adopt-plan-version',form.dataset.mode==='order'?'최신 순서에서 같은 방향 이동 준비':'이 버전 기준으로 내 입력 저장 준비','secondary')}`;
-    form.querySelector('.form-error').textContent='';
-  } catch(error){if(form.isConnected)formError(form,error);}
-  finally{if(form.isConnected)setBusy(form,false);}
 }
 
 const reservationPath = () => `/api/trips/${state.trip.id}/reservations/${state.reservation.id}`;
@@ -984,7 +861,7 @@ async function loadView(focus=false) {
   closeMap();stopUpload();
   const id=++loadId, identity=identityId, route=currentRoute();
   Object.assign(state,{trip:null,tasks:[],members:[],reservations:[],reservation:null,attachments:[],places:[],itinerary:null,resources:{},completion:{done:0,total:0,percent:0}});
-  if(placesTrip!==route.tripId){placeSearch='';placeFilter='all';placesTrip=route.tripId;}
+  placeList.reset(route.tripId);
   renderShell();content.removeAttribute('aria-busy');
   if(!state.user){renderAuth();return;}
   content.innerHTML='<div class="empty" role="status">여행 정보를 불러오는 중이에요.</div>';
@@ -1007,9 +884,9 @@ async function loadView(focus=false) {
         });
       } else if(route.screen==='schedule'&&state.itineraryEnabled) {
         const [plans,places]=await Promise.all([api(path+'/itinerary'),state.placesEnabled?api(path+'/places'):Promise.resolve({places:[]})]);
-        if(!current())return;state.itinerary=plans;state.places=places.places;chooseInitialDay();
-        const requested=plans.entries.find(row=>row.id===route.entryId);if(requested)selectedDay=requested.day;
-        renderSchedule();if(requested)requestAnimationFrame(()=>{if(current())document.getElementById('plan-'+requested.id)?.focus();});
+        if(!current())return;state.itinerary=plans;state.places=places.places;itineraryUI.chooseInitialDay();
+        const requested=plans.entries.find(row=>row.id===route.entryId);if(requested)itineraryUI.day=requested.day;
+        itineraryUI.renderSchedule();if(requested)requestAnimationFrame(()=>{if(current())document.getElementById('plan-'+requested.id)?.focus();});
       } else if(route.screen==='schedule')content.innerHTML=empty('이 서버는 일정 저장을 지원하지 않아요.','일정 기능을 지원하는 Spring 버전에서 사용할 수 있어요.');
       else if(route.screen==='bookings') {
         if(route.reservationId) {
@@ -1079,6 +956,12 @@ const {
   statusNames, progressBlock, taskRow, showTaskForm, taskBody, showTaskTemplates, syncTemplateSubmit,
 } = globalThis.createYeomoaPreparation({
   state, dialog, canWrite, roleNames, button, formEnd, showDialog, toast, saveTemplate,
+});
+
+const itineraryUI = globalThis.createYeomoaItinerary({
+  state, content, api, getIdentity: () => identityId, bookingNames, canWrite, closeMap, tripHref, tripTools,
+  heading, button, empty, reminderSettings, showDialog, closeDialog, formEnd, formError,
+  setBusy, expired, toast, loadView,
 });
 
 async function saveTemplate(form,body) {
@@ -1243,6 +1126,7 @@ function historyAccessLost() {
 function discardTripView() {
   const trip=state.trip?.id;
   discardHistory();stopUpload();closeMap();
+  placeList.reset();
   if(dialog.open)dialog.close();
   document.querySelector('#dialog-content').replaceChildren();
   memberDialog=null;invitationDialog=null;exitDialog=null;clearTimeout(invitationExpiryTimer);
@@ -1250,7 +1134,8 @@ function discardTripView() {
   Object.assign(state,{trip:null,trips:state.trips.filter(row=>row.id!==trip),tasks:[],members:[],reservations:[],reservation:null,attachments:[],places:[],itinerary:null,resources:{},completion:{done:0,total:0,percent:0}});
   pendingMemberRoles.clear();pendingInvitationRevocations.clear();intents.clear();
   for(const key of pendingPlaceWrites.keys())if(key.startsWith(`place:${trip}:`))pendingPlaceWrites.delete(key);
-  pendingItineraryWrites.delete(trip);rememberPlaceWrites();rememberItineraryWrites();
+  placeWrites.persist();
+  itineraryUI.discard(trip);
   for(const key of uploadQueues.keys())if(key.startsWith(`${state.user.id}:${trip}:`)) {
     uploadQueues.delete(key);
     try{sessionStorage.removeItem('yeomoa-upload:'+key);}catch{}
@@ -1640,7 +1525,7 @@ function applyTripRole(role) {
     renderReservations();
   }
   else if(route.screen==='map' && state.placesEnabled)renderPlaces();
-  else if(route.screen==='schedule' && state.itinerary)renderSchedule();
+  else if(route.screen==='schedule' && state.itinerary)itineraryUI.renderSchedule();
   if(dialog.open) {
     if(memberDialog || invitationDialog || historyDialog || exitDialog) {discardHistory();dialog.close();toast('현재 권한을 새로 확인했어요.');}
     else {
@@ -1840,7 +1725,7 @@ async function saveDomainForm(form, operation) {
 }
 
 async function latest(form) {
-  if(form.id==='itinerary-form')return latestPlan(form);
+  if(form.id==='itinerary-form')return itineraryUI.latestPlan(form);
   const identity = identityId;
   const path = `/api/trips/${form.dataset.tripId}` + (form.id === 'place-form' ? '/places/'+form.dataset.placeId : form.id === 'task-form' ? '/tasks/' + form.dataset.taskId : form.dataset.reservationId ? '/reservations/'+form.dataset.reservationId+(form.dataset.fileId ? '/attachments/'+form.dataset.fileId : '') : '');
   setBusy(form, true);
@@ -1857,6 +1742,28 @@ async function latest(form) {
   finally { if (form.isConnected) setBusy(form, false); }
 }
 
+function applySession(data) {
+  state.user = data.user;
+  state.csrf = data.csrf;
+  state.placesEnabled=data.features?.places===true;
+  state.placeVotesEnabled=data.features?.placeVotes===true;
+  state.itineraryEnabled=data.features?.itinerary===true;
+  state.mapsEnabled=data.features?.maps===true&&!!globalThis.YeomoaMaps;
+  state.invitationManagementEnabled=data.features?.invitationManagement===true;
+  state.memberRolesEnabled=data.features?.memberRoles===true;
+  state.adminTransferEnabled=data.features?.adminTransfer===true;
+  state.memberExitEnabled=data.features?.memberExit===true;
+  state.historyEnabled=data.features?.history===true;
+  state.changeAlerts=state.historyEnabled && data.features?.changeAlerts===true;
+  state.atlasEnabled=data.features?.atlas===true;
+  state.accountEnabled=data.features?.accountManagement===true;
+  state.tripManagement=data.features?.tripManagement===true;
+  state.expensesEnabled=data.features?.expenses===true;
+  state.tripExportEnabled=data.features?.tripExport===true;
+  itineraryUI.restore();
+  placeWrites.restore();
+}
+
 async function submitAuth(form) {
   const registration = authMode === 'register';
   const body = {username:form.elements.username.value, password:form.elements.password.value,
@@ -1868,24 +1775,7 @@ async function submitAuth(form) {
     const data = await api(registration ? '/api/register' : '/api/login', {method:'POST', body});
     await clearOfflineData();
     clearIdentity(false);
-    state.user = data.user;
-    state.csrf = data.csrf;
-    state.placesEnabled=data.features?.places===true;
-    state.itineraryEnabled=data.features?.itinerary===true;
-    state.mapsEnabled=data.features?.maps===true&&!!globalThis.YeomoaMaps;
-    state.invitationManagementEnabled=data.features?.invitationManagement===true;
-    state.memberRolesEnabled=data.features?.memberRoles===true;
-    state.adminTransferEnabled=data.features?.adminTransfer===true;
-    state.memberExitEnabled=data.features?.memberExit===true;
-    state.historyEnabled=data.features?.history===true;
-    state.changeAlerts=state.historyEnabled && data.features?.changeAlerts===true;
-    state.atlasEnabled=data.features?.atlas===true;
-    state.accountEnabled=data.features?.accountManagement===true;
-    state.tripManagement=data.features?.tripManagement===true;
-    state.expensesEnabled=data.features?.expenses===true;
-    state.tripExportEnabled=data.features?.tripExport===true;
-    restoreItineraryWrites();
-    restorePlaceWrites();
+    applySession(data);
     authMode = 'login';
     authNotice = '';
     await loadView(true);
@@ -1971,31 +1861,20 @@ document.addEventListener('submit', event => {
   if (['trip-form','task-form'].includes(form.id)) void saveDomainForm(form, event.submitter?.value);
   if (form.id==='reservation-form') void saveReservation(form);
   if (form.id==='place-form') void savePlace(form,event.submitter?.value);
-  if(form.id==='itinerary-form')void savePlan(form,event.submitter?.value);
+  if(form.id==='itinerary-form')void itineraryUI.savePlan(form,event.submitter?.value);
   if (form.id==='file-delete-form') void confirmFileDelete(form);
   if (form.id === 'auth-form') void submitAuth(form);
   if (['invite-form','accept-form'].includes(form.id)) void submitInvite(form);
 });
 document.addEventListener('change', event => {
   if (reminders.change(event.target)) return;
-  if(event.target.matches('[data-route-mode]')) {
-    routeMode=event.target.value;
-    const old=event.target.closest('.day-route');
-    old.outerHTML=YeomoaMaps.routeHtml(YeomoaMaps.dayRoute(state.itinerary.entries,state.places,selectedDay,routeMode),selectedDay,routeMode);
-    content.querySelector('.day-route').open=true;content.querySelector('[data-route-mode]')?.focus();
-    return;
-  }
-  if(['itinerary-day','itinerary-known-day'].includes(event.target.id)) {
-    if(/^\d{4}-\d{2}-\d{2}$/.test(event.target.value)&&!event.target.value.startsWith('0000')){selectedDay=event.target.value;renderSchedule();content.querySelector('#itinerary-day')?.focus();}
-    return;
-  }
+  if (itineraryUI.change(event.target)) return;
   if (event.target.id==='file-picker') { selectFiles(Array.from(event.target.files)); event.target.value=''; return; }
   if (event.target.name !== 'undecided') return;
   const fields = event.target.form.querySelector('.date-fields');
   fields.hidden = event.target.checked;
   fields.querySelectorAll('input').forEach(input => { input.disabled = event.target.checked; input.required = !event.target.checked; });
 });
-document.addEventListener('input',event=>{if(event.target.id==='place-search'){placeSearch=event.target.value;renderPlaceResults();}});
 document.addEventListener('click', async event => {
   if (event.target.closest('.reminder-link')?.hash === location.hash && !event.ctrlKey && !event.metaKey) {
     event.preventDefault();
@@ -2004,7 +1883,7 @@ document.addEventListener('click', async event => {
   }
   if(event.target.closest('.skip')){event.preventDefault();content.focus({preventScroll:true});return;}
   const target = event.target.closest('[data-action]');
-  if (!target || target.disabled) {if(event.target.closest('[data-first-day]'))selectedDay=state.trip?.startDate||localToday();return;}
+  if (!target || target.disabled) {if(event.target.closest('[data-first-day]'))itineraryUI.day=state.trip?.startDate||localToday();return;}
   const action = target.dataset.action;
   const form = target.closest('form');
   if (state.user && state.accountEnabled) {
@@ -2111,37 +1990,7 @@ document.addEventListener('click', async event => {
   if (action==='add-place' && canWrite())showPlaceForm();
   if (action==='edit-place' && canWrite())showPlaceForm(target.dataset.id);
   if (action==='resume-place')showPlaceForm(target.dataset.id==='new'?undefined:target.dataset.id);
-  if(action==='plan-place'&&canWrite()&&state.itineraryEnabled) {
-    const trip=state.trip.id,identity=identityId;target.disabled=true;
-    try {
-      const data=await api(itineraryPath(trip));if(identity!==identityId||state.trip?.id!==trip)return;
-      state.itinerary=data;chooseInitialDay();showPlanForm(null,target.dataset.id);
-    } catch(error){if(!expired(error))toast(error.message);}
-    finally{if(target.isConnected)target.disabled=false;}
-  }
-  if(action==='inspect-plan') {
-    const row=state.itinerary?.entries.find(row=>row.id===target.dataset.id);
-    if(row){selectedDay=row.day;renderSchedule();document.getElementById('plan-'+row.id)?.focus();}
-  }
-  if(action==='add-plan'&&canWrite())showPlanForm();
-  if(action==='edit-plan'&&canWrite())showPlanForm(target.dataset.id);
-  if(action==='resume-plan')showPendingPlan(pendingItineraryWrites.get(state.trip.id));
-  if(['plan-up','plan-down'].includes(action)&&canWrite())showPlanOrder(target.dataset.id,action==='plan-up'?-1:1);
-  if(action==='delete-plan'){form.querySelector('.delete-confirm').hidden=false;form.querySelector('[name="operation"]').focus();}
-  if(action==='refresh-schedule')void loadView();
-  if(['previous-day','next-day','select-day'].includes(action)) {
-    selectedDay=action==='select-day'?target.dataset.day:shiftDay(selectedDay,action==='previous-day'?-1:1);
-    renderSchedule();content.querySelector(action==='select-day'?`[data-action="select-day"][data-day="${selectedDay}"]`:`[data-action="${action}"]`)?.focus();
-  }
-  if(action==='adopt-plan-version') {
-    form.dataset.version=form.dataset.latestVersion;form.dataset.conflict='false';
-    if(form.dataset.latestIds)form.dataset.ids=form.dataset.latestIds;
-    if(form.querySelector('.delete-confirm'))form.querySelector('.delete-confirm').hidden=true;
-    form.querySelector('.conflict-box').innerHTML='<p>최신 버전을 기준으로 준비했어요. 입력과 날짜를 확인하고 저장 또는 삭제를 직접 선택해 주세요.</p>';
-    form.querySelector('input,button[type="submit"]')?.focus();
-  }
-  if (action==='place-filter'){placeFilter=target.dataset.value;renderPlaces();content.querySelector(`[data-action="place-filter"][data-value="${placeFilter}"]`)?.focus();}
-  if (action==='clear-places'){placeFilter='all';placeSearch='';renderPlaces();content.querySelector('#place-search')?.focus();}
+  if (itineraryUI.handles(action)) return itineraryUI.act(action, target, form);
   if (action==='preview-file') void previewFile(target.dataset.id);
   if (action==='delete-file' && canWrite()) deleteFile(target.dataset.id);
   if (action==='cancel-upload') {
@@ -2195,25 +2044,8 @@ window.addEventListener('hashchange', () => { if (dialog.open) dialog.close(); v
 async function start() {
   try {
     const data = await api('/api/session');
-    state.user = data.user;
     if(!data.user)await clearOfflineData();
-    state.csrf = data.csrf;
-    state.placesEnabled=data.features?.places===true;
-    state.itineraryEnabled=data.features?.itinerary===true;
-    state.mapsEnabled=data.features?.maps===true&&!!globalThis.YeomoaMaps;
-    state.invitationManagementEnabled=data.features?.invitationManagement===true;
-    state.memberRolesEnabled=data.features?.memberRoles===true;
-    state.adminTransferEnabled=data.features?.adminTransfer===true;
-    state.memberExitEnabled=data.features?.memberExit===true;
-    state.historyEnabled=data.features?.history===true;
-    state.changeAlerts=state.historyEnabled && data.features?.changeAlerts===true;
-    state.atlasEnabled=data.features?.atlas===true;
-    state.accountEnabled=data.features?.accountManagement===true;
-    state.tripManagement=data.features?.tripManagement===true;
-    state.expensesEnabled=data.features?.expenses===true;
-    state.tripExportEnabled=data.features?.tripExport===true;
-    restoreItineraryWrites();
-    restorePlaceWrites();
+    applySession(data);
     await loadView();
   } catch (error) {
     content.innerHTML = empty('연결하지 못했어요.', error.message, button('reconnect','다시 연결','secondary'));
@@ -2222,4 +2054,4 @@ async function start() {
 }
 void start();
 
-document.addEventListener('change',event=>{if(event.target.id==='maps-day'&&event.target.validity.valid&&event.target.value){selectedDay=event.target.value;renderPlaces();}});
+document.addEventListener('change',event=>{if(event.target.id==='maps-day'&&event.target.validity.valid&&event.target.value){itineraryUI.day=event.target.value;renderPlaces();}});

@@ -779,3 +779,28 @@ dialog .form-error{font-size:13px!important}
   .meta .tag{font-size:10px;padding:3px 5px}.bookings .meta small{font-size:11px}
 }
 @media(hover:hover){.nav-item:hover{color:var(--g)}.secondary:hover{background:#eff8f3}.booking:hover,.task:hover{background:#f6faf8}}
+
+/* Saved places and companion votes */
+.place-card>.place-actions{margin-top:0}
+#place-status{overflow-wrap:anywhere}
+.place-vote{scroll-margin-block:100px}
+.vote-toolbar,.place-vote,.place-score,.vote-sort{display:flex;align-items:center}
+.vote-toolbar{flex-wrap:wrap;gap:8px 16px;margin-top:20px;padding:18px 0;border-block:1px solid var(--line)}
+.vote-toolbar>div:first-child{margin-right:auto}
+.vote-toolbar h2{font-size:17px;margin:0}
+.vote-toolbar .hint{margin:5px 0 0}
+.vote-toolbar button,.place-vote,.place-score{min-height:44px;font-size:13px;font-weight:650}
+.vote-sort{padding:3px;border-radius:14px;background:var(--bg)}
+.vote-sort button{border:0;border-radius:11px;color:var(--sub);background:transparent;padding:0 16px}
+.vote-sort [aria-pressed=true]{background:white;color:var(--g);box-shadow:0 1px 4px #173e3324}
+.place-vote,.place-score{gap:8px;padding:0 14px;border:1px solid var(--line);border-radius:12px;background:white;color:var(--g)}
+.place-vote b,.place-score b{margin-left:auto;font-size:14px;font-variant-numeric:tabular-nums}
+.place-vote svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}
+.place-vote[aria-pressed=true]{background:var(--mint);border-color:#94cbb6}
+.place-vote[aria-pressed=true] svg{fill:currentColor}
+.place-vote[aria-disabled=true]{color:var(--sub);cursor:wait}
+@media(max-width:530px){
+  .vote-toolbar>div:first-child{flex-basis:100%}
+  .vote-toolbar .text-link{margin-left:auto}
+  .vote-sort button{padding:0 12px}
+}
