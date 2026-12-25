@@ -119,6 +119,7 @@ final class AccountService {
         }
         if (!choices.isEmpty()) throw changed();
         db.update("DELETE FROM invitations WHERE creator_id=? AND used_by IS NULL",actor);
+        db.update("DELETE FROM personal_task_templates WHERE user_id=?",actor);
         db.update("DELETE FROM atlas_marks WHERE user_id=?",actor);
         db.update("DELETE FROM tasks WHERE creator_id=? AND scope='private'",actor);
         db.update("UPDATE tasks SET assignee_id=NULL,version=version+1 WHERE assignee_id=?",actor);

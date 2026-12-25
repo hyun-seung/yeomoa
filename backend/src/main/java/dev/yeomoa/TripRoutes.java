@@ -20,6 +20,8 @@ final class TripRoutes {
     private static final Pattern HISTORY_READ = Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/history/read");
     private static final Pattern ATLAS = Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/atlas");
     private final AtlasService atlas;
+    private static final Pattern PERSONAL = Pattern.compile("/api/my-task-templates(?:/([a-zA-Z0-9-]+))?");
+    private final PersonalTemplates personal;
     private final ExpenseService expenses;
     private final TripService trips;
     private final TripLifecycle lifecycle;
@@ -31,7 +33,8 @@ final class TripRoutes {
     private final MutationService mutations;
 
     TripRoutes(TripLifecycle lifecycle, ExpenseService expenses, AtlasService atlas, TripService trips, PreparationService tasks, HistoryService history,
-               AuthenticationService auth, ApiRequests requests, MutationService mutations, ScheduleReminders reminders) {
+               AuthenticationService auth, ApiRequests requests, MutationService mutations, ScheduleReminders reminders, PersonalTemplates personal) {
+        this.personal = personal;
         this.reminders = reminders;
         this.atlas = atlas;
         this.expenses = expenses;
@@ -49,6 +52,18 @@ final class TripRoutes {
         String path = request.getRequestURI();
         String method = request.getMethod();
         String actor = session.userId();
+        var library = PERSONAL.matcher(path);
+        if (library.matches()) {
+            String id = library.group(1);
+            if (id==null && method.equals("GET")) {
+                send(response,200,requests.read(session,()->Map.of("userId",actor,"templates",personal.list(actor))));
+            } else if (id==null && method.equals("POST") || id!=null && List.of("PUT","DELETE").contains(method)) {
+                Object raw = requests.body(request);
+                send(response,mutations.mutate(session,request.getHeader("Idempotency-Key"),method,path,raw,
+                    ()->{},()->personal.save(actor,method,id,raw)),false);
+            } else throw DomainFailure.notFound();
+            return;
+        }
         if (path.equals("/api/trips")) {
             if (method.equals("GET")) {
                 send(response, 200, requests.read(session, () -> Map.of("trips", trips.list(actor))));
@@ -200,7 +215,8 @@ final class TripRoutes {
         if ("task-templates".equals(collection) && id == null && method.equals("POST")) {
             return mutations.mutate(session, key, method, path, raw,
                 () -> trips.member(trip, actor, "write", true),
-                () -> tasks.applyTemplate(trip, actor, raw));
+                () -> tasks.applyTemplate(trip, actor, raw instanceof Map<?,?> body && body.containsKey("personalId")
+                        ? personal.select(actor,raw) : PreparationRequests.template(raw)));
         }
         if (collection == null && method.equals("PUT")) {
             return mutations.mutate(session, key, method, path, raw,

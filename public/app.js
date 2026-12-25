@@ -133,6 +133,48 @@ function expired(error) {
   return true;
 }
 
+// A shared trip and role cannot establish which account owns a private checklist.
+const sessionEvents=typeof BroadcastChannel==='function'?new BroadcastChannel('yeomoa-session'):null;
+function privateTemplateOpen() {
+  return dialog.open && dialog.querySelector('.my-templates,#personal-template-form,#template-form .personal-hint');
+}
+function templateSessionChanged() {
+  clearIdentity(false);
+  state.csrf='';
+  authMode='login';
+  authNotice='로그인 상태가 바뀌어 개인 화면을 닫았어요. 새로고침해 현재 계정을 확인해 주세요.';
+  content.removeAttribute('aria-busy');
+  renderShell();
+  renderAuth();
+}
+if(sessionEvents) sessionEvents.onmessage=()=>{
+  if(privateTemplateOpen()) templateSessionChanged();
+};
+async function verifyTemplateSession(owner) {
+  const identity=identityId;
+  // Even a correctly attributed response may have been delayed across a tab switch.
+  const session=await api('/api/session');
+  if (identity!==identityId) return false;
+  if (!owner || owner!==state.user?.id || owner!==session.user?.id || session.csrf!==state.csrf) {
+    templateSessionChanged();
+    return false;
+  }
+  return true;
+}
+async function recheckPrivateTemplate() {
+  const panel=privateTemplateOpen();
+  if (!panel) return true;
+  try {
+    return await verifyTemplateSession(state.user?.id);
+  } catch(error) {
+    if (panel.isConnected && dialog.open && !expired(error)) {
+      dialog.close();
+      toast('계정을 확인하지 못해 개인 화면을 닫았어요. 연결 후 다시 열어 주세요.');
+    }
+    return false;
+  }
+}
+
 function renderShell() {
   const trip=state.trip, screen=currentRoute().screen;
   if (state.changeAlerts && state.user) alertTimer??=setInterval(refreshAlerts,60000);
@@ -340,6 +382,7 @@ async function saveAccount(form) {
       toast('표시 이름을 변경했어요.');
       await loadView();
     } else {
+      sessionEvents?.postMessage('changed');
       clearIdentity(false);
       authMode='login';
       authNotice=kind==='withdraw'?'탈퇴가 완료됐어요.':'비밀번호를 변경했어요. 새 비밀번호로 로그인해 주세요.';
@@ -847,7 +890,10 @@ async function loadResource(name,view=loadId,identity=identityId) {
     state[name]=data[name];
     if(name==='tasks')state.completion=data.completion;
     state.resources[name]={status:'ready'};
-    if(name==='tasks')state.resources.tasks.templates=data.templates;
+    if(name==='tasks') {
+      state.resources.tasks.templates=data.templates;
+      state.resources.tasks.personalTemplatesEnabled=data.personalTemplatesEnabled===true;
+    }
   } catch(error) {
     if(view!==loadId||identity!==identityId||state.trip?.id!==tripId)return;
     if(error.code==='AUTH_EXPIRED'){expired(error);return;}
@@ -920,7 +966,7 @@ async function loadView(focus=false) {
 
 function showDialog(title, html) {
   discardHistory();
-  opener = document.activeElement;
+  if (!dialog.open) opener = document.activeElement;
   document.querySelector('#dialog-content').innerHTML = `<h2 id="dialog-title">${esc(title)}</h2>${html}`;
   if(!dialog.open)dialog.showModal();
 }
@@ -955,7 +1001,8 @@ function showTripForm(editing = false) {
 const {
   statusNames, progressBlock, taskRow, showTaskForm, taskBody, showTaskTemplates, syncTemplateSubmit,
 } = globalThis.createYeomoaPreparation({
-  state, dialog, canWrite, roleNames, button, formEnd, showDialog, toast, saveTemplate,
+  state, dialog, canWrite, roleNames, button, formEnd, showDialog, toast, saveTemplate, api, setBusy, expired, intentKey,
+  clearPersonalIntent:()=>intents.delete('personal-template'), verifyTemplateSession,
 });
 
 const itineraryUI = globalThis.createYeomoaItinerary({
@@ -984,7 +1031,10 @@ async function saveTemplate(form,body) {
     else await loadView(true);
   } catch(error) {
     if (!current() || expired(error)) return;
-    if (error.code==='DEPARTURE_CHANGED') {
+    if (body.personalId && (error.status===404 || error.code==='TEMPLATE_CHANGED')) {
+      form.dataset.stale='true';
+      errorBox.textContent='템플릿이 바뀌었거나 더 이상 사용할 수 없어요. 내 템플릿 목록에서 다시 선택해 주세요.';
+    } else if (error.code==='DEPARTURE_CHANGED') {
       form.dataset.stale='true';
       errorBox.textContent=error.message+' ';
       const reload=document.createElement('button');
@@ -1556,7 +1606,13 @@ async function refreshTripPermissions() {
 }
 window.addEventListener('offline',renderReminders);
 window.addEventListener('online',refreshAlerts);
-window.addEventListener('focus',()=>{if(state.memberRolesEnabled && state.trip)void refreshTripPermissions();else void refreshAlerts();});
+window.addEventListener('focus',async ()=>{
+  if (!await recheckPrivateTemplate()) return;
+  if(state.memberRolesEnabled && state.trip)void refreshTripPermissions();
+  else void refreshAlerts();
+});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void recheckPrivateTemplate();});
+window.addEventListener('pageshow',event=>{if(event.persisted)void recheckPrivateTemplate();});
 
 function currentInvitationDialog(context) {
   return context && invitationDialog===context && dialog.open && context.form.isConnected && context.identity===identityId && context.tripId===state.trip?.id && currentRoute().tripId===context.tripId;
@@ -1670,7 +1726,7 @@ function syncRoleForm(form) {
 function setBusy(form, busy) {
   form.dataset.busy = String(busy);
   form.setAttribute('aria-busy', String(busy));
-  form.querySelectorAll('button,input,select').forEach(element => {
+  form.querySelectorAll('button,input,select,textarea').forEach(element => {
     if (busy) { element.dataset.wasDisabled = String(element.disabled); element.disabled = true; }
     else element.disabled = element.dataset.wasDisabled === 'true';
   });
@@ -1773,6 +1829,7 @@ async function submitAuth(form) {
     const session = await api('/api/session');
     state.csrf = session.csrf;
     const data = await api(registration ? '/api/register' : '/api/login', {method:'POST', body});
+    sessionEvents?.postMessage('changed');
     await clearOfflineData();
     clearIdentity(false);
     applySession(data);
@@ -2031,6 +2088,7 @@ document.addEventListener('click', async event => {
     try {
       await clearOfflineData();
       await api('/api/logout', {method:'POST', body:{}});
+      sessionEvents?.postMessage('changed');
       clearIdentity(false);
       authNotice = '로그아웃했어요.';
       if (dialog.open) dialog.close();

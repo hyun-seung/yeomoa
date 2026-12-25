@@ -44,12 +44,11 @@ public class PreparationService {
         var visible = tasks.visible(trip, actor);
         var progress = Task.completion(visible);
         return Input.map("tasks", visible.stream().map(PreparationService::response).toList(),
-            "templates", PREVIEWS, "completion", Input.map("done", progress.done(), "total", progress.total(),
+            "templates", PREVIEWS, "personalTemplatesEnabled", true, "completion", Input.map("done", progress.done(), "total", progress.total(),
                 "percent", progress.percent()));
     }
 
-    MutationService.Reply applyTemplate(String trip, String actor, Object raw) {
-        var selection = PreparationRequests.template(raw);
+    MutationService.Reply applyTemplate(String trip, String actor, PreparationRequests.Selection selection) {
         // Serialize applications before taking a fresh snapshot of matching tasks.
         var current = tasks.lockDeparture(trip).orElseThrow(DomainFailure::notFound);
         String start = selection.startDate();

@@ -1,5 +1,7 @@
 # 여모아 개발 시작
 
+로컬 Spring V16의 [내 템플릿](api/first-slice.md#내-템플릿-v16)은 `PersonalTemplates`가 계정별로 관리하고 여행에 추가할 때는 기존 `PreparationService`를 거친다. 화면은 `public/preparation.js`에 있다. `npm run verify`에 `PersonalTemplatesTest`와 `tests/browser/personal-templates.spec.mjs`가 포함된다.
+
 로컬 Spring V15의 [분담과 예산](api/expenses.md)은 `public/expenses.js`와 `ExpenseService`에서 처리한다. `npm run verify`에 PostgreSQL `ExpensesTest`와 데스크톱·모바일 `tests/browser/budget.spec.mjs`가 포함된다.
 
 로컬 Spring V14의 [동행자 장소 투표](api/places.md#동행자-투표)는 장소 목록에서 확인한다. 화면 코드는 `public/places.js`, `public/itinerary.js`, `public/pending.js`로 나뉜다. `npm run verify`는 PostgreSQL의 `PlaceVoteTest`와 데스크톱·모바일 `tests/browser/votes.spec.mjs`를 포함한다. 맥 미니 배포 전이다.

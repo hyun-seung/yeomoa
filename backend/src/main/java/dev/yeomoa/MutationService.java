@@ -66,7 +66,7 @@ public class MutationService {
     }
     void authorizeResource(String actor,String type,String id,String method) {
         switch(type) {
-            case "profile" -> { if (!actor.equals(id)) throw DomainFailure.notFound(); }
+            case "profile", "personal-template" -> { if (!actor.equals(id)) throw DomainFailure.notFound(); }
             case "trip-deletion", "trip-exit" -> { /* Actor-scoped receipts return only a completion flag. */ }
             case "history-read", "archive", "atlas", "admin-transfer" -> trips.member(id,actor,"read",true);
             case "itinerary", "expenses", "task-template" -> trips.member(id,actor,"write",true);

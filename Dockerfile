@@ -19,6 +19,7 @@ COPY backend/src/main/resources/db/migration/V12__change_alerts.sql backend/src/
 COPY backend/src/main/resources/db/migration/V13__cancellation_deadlines.sql backend/src/main/resources/db/migration/V13__cancellation_deadlines.sql
 COPY backend/src/main/resources/db/migration/V14__place_votes.sql backend/src/main/resources/db/migration/V14__place_votes.sql
 COPY backend/src/main/resources/db/migration/V15__expense_splits_and_budgets.sql backend/src/main/resources/db/migration/V15__expense_splits_and_budgets.sql
+COPY backend/src/main/resources/db/migration/V16__personal_task_templates.sql backend/src/main/resources/db/migration/V16__personal_task_templates.sql
 COPY public/export.html public/export.css public/export.js public/
 COPY public/expenses.html public/expenses.css public/expenses.js public/
 COPY public/atlas.html public/atlas.css public/atlas.js public/atlas-geo.js public/

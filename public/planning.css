@@ -72,3 +72,30 @@ dialog:has(#template-form) h2+p{clear:both;margin-bottom:14px}
   .prep-actions{width:100%}.prep-actions button{flex:auto;padding-inline:8px}
   #template-form label{font-size:13px;gap:8px}
 }
+
+/* Saved preparation lists are managed separately from shared trip tasks. */
+.library-open,.library-nav,.library-actions,.library-tools{display:flex;align-items:center;gap:8px}
+.library-open{width:100%;padding:10px 14px;min-height:44px;color:var(--g);background:var(--mint);border-radius:12px;margin-bottom:12px;font-weight:700;font-size:14px}
+.library-open .icon:last-child{margin-left:auto}
+.library-nav,.library-tools{justify-content:space-between;flex-wrap:wrap}
+.library-nav button,.library-tools button,.library-actions button{min-height:44px;font-size:13px}
+.my-templates [role=status]{color:var(--g);margin:10px 0}
+.my-templates [role=status]:empty{display:none}
+.library-empty{display:grid;justify-items:center;gap:10px;text-align:center;padding:32px 14px;background:var(--bg);border-radius:16px;margin-top:16px;line-height:1.65}
+.library-empty .icon{width:35px;height:35px;color:var(--g)}
+.library-empty span,.library-tools output,#personal-template-form small{color:var(--sub);font-size:13px;line-height:1.6}
+.library-rows section{padding:16px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.library-rows section:last-child{padding-bottom:0;border-bottom:none}
+.library-rows h3{font-size:17px;margin:0}
+.library-rows p{margin:5px 0 12px;line-height:1.55}
+.library-actions{justify-content:flex-end;flex-wrap:wrap}
+.library-actions .danger{margin-right:auto}
+#personal-template-form label{min-width:0}
+#personal-template-form textarea{width:100%;border:1px solid #bccfc6;border-radius:12px;resize:vertical;padding:12px;font:inherit;font-size:16px;line-height:1.65;color:var(--ink);background:white}
+#personal-template-form .form-fields{gap:12px;grid-template-columns:minmax(0,1fr)}
+#personal-template-form .library-tools{margin-top:-8px}
+#template-form .personal-hint{margin:8px 0;color:var(--sub)}
+dialog:has(.my-templates),dialog:has(#personal-template-form),dialog:has(#template-form){overflow-wrap:anywhere}
+@media(max-height:760px){
+  #personal-template-form textarea{height:clamp(108px,100dvh - 560px,210px)}
+}

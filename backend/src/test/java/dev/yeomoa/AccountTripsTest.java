@@ -110,9 +110,11 @@ class AccountTripsTest extends ApiTestSupport {
         var viewer=Map.of("version",1,"role","viewer");
         assertEquals(200,owner.write("PUT",rolePath,viewer,key).status());
         db.update("INSERT INTO atlas_marks(trip_id,user_id,source_key,visited) VALUES(?,?,'destination',false)",tripId,member.id);
+        assertEquals(201,member.write("POST","/api/my-task-templates",Map.of("title","개인 여행","names",List.of("세면도구"))).status());
         var leave=Input.map("version",1,"confirm","회원 탈퇴","currentPassword",memberPassword,"managed",List.of());
         assertEquals(200,member.write("DELETE","/api/account",leave).status());
         assertEquals(401,member.get(path).status());
+        assertEquals(0,db.queryForObject("SELECT count(*) FROM personal_task_templates WHERE user_id=?",Integer.class,member.id));
         assertEquals(404,owner.write("PUT",rolePath,viewer,key).status());
         assertEquals(0,db.queryForObject("SELECT count(*) FROM atlas_marks WHERE user_id=?",Integer.class,member.id));
         assertEquals(1,rows(owner.get(path+"/members").data(),"members").size());
