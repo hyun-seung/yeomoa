@@ -1,6 +1,7 @@
 'use strict';
 
 const paths={
+ download:'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
  map:'M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2z M9 3v16M15 5v16',
  globe:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M2 12h20M12 2q-8 10 0 20 8-10 0-20',
  reset:'M3 11a9 9 0 1 1 3 8M3 4v7h7',plus:'M5 12h14M12 5v14',minus:'M5 12h14',fit:'M8 4H4v4m12-4h4v4M4 16v4h4m8 0h4v-4M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
@@ -145,7 +146,9 @@ function renderPanel(){
     <small>${r.ids.size}회 여행 · 방문 기록 ${r.visits.length}건</small></span>${icon('next')}</button></li>`).join('');
   $('panel').innerHTML=`<div class="between"><h2>${isTrip()?'여행 지점':korea()?'다녀온 지역':'다녀온 나라'}</h2>
     <small>${isTrip()?'전체 '+rows.length+'곳':byCount?'여행 횟수순':'직접 표시한 곳'}</small></div><ol>${content||'<li class="empty">여행 동선에서 다녀온 곳을 표시해 주세요.</li>'}</ol>
-    <div class="bottom"><button data-act="${isTrip()?'past':'route'}">${isTrip()?'내 여행 기록 보기':'여행 동선 보기'} ${icon('arrow')}</button></div>`;
+    <div class="bottom">
+      ${(isTrip()?rows.some(r=>r.visited):g.length)?`<button data-act="export">${icon('download')} 기록 내보내기</button>`:''}
+      <button data-act="${isTrip()?'past':'route'}">${isTrip()?'내 여행 기록 보기':'여행 동선 보기'} ${icon('arrow')}</button></div>`;
   const active=document.querySelector('.row.active');
   if(active){
     const list=active.closest('ol');
@@ -173,6 +176,126 @@ function openDialog(title,html){
   if(!dialog.open)dialog.showModal();
   $('picker').scrollTop=0;
 }
+// Keep internal comparison keys separate from the fields written to a file.
+function visitSnapshot(data,scope){
+  const available=new Map(data.trips.map(t=>[t.id,t]));
+  const versions=[],visits=[];
+  for(const mark of data.marks){
+    const t=available.get(mark.tripId);
+    if(!mark.visited||!t)continue;
+    if(scope.tripId&&scope.tripId!==t.id)continue;
+    if(scope.domestic&&!provinces[mark.region])continue;
+    const country=countryCode(mark.region);
+    if(scope.area&&scope.area!==(scope.domestic?mark.region:country))continue;
+    versions.push([t.id,mark.sourceKey,mark.version]);
+    visits.push({
+      trip:t.name,tripStart:t.startDate,tripEnd:t.endDate,
+      country:nameOf(country),province:provinces[mark.region]?.[0]??null,place:mark.label
+    });
+  }
+  return {versions,visits};
+}
+
+function visitFile(visits,format){
+  if(format==='json'){
+    return new Blob([JSON.stringify({visits},null,2)+'\n'],{type:'application/json;charset=utf-8'});
+  }
+  const cell=value=>{
+    const text=String(value??'');
+    // Quoting alone still allows spreadsheet applications to interpret formulas.
+    const prefix=/^[\s\p{Cf}]*[=+@＝＋－＠-]/u.test(text)?"'":'';
+    return '"'+prefix+text.replaceAll('"','""')+'"';
+  };
+  const lines=visits.map(v=>[v.trip,v.tripStart,v.tripEnd,v.country,v.province,v.place].map(cell).join(','));
+  return new Blob(['\uFEFF여행 이름,여행 시작일,여행 종료일,국가·지역,국내 시도,방문 장소\r\n',lines.join('\r\n'),'\r\n'],
+    {type:'text/csv;charset=utf-8'});
+}
+
+function exportVisits(){
+  const scope={tripId:isTrip()?trip.id:null,domestic:korea(),area:''};
+  const area=isTrip()?'':region;
+  const title=korea()?'대한민국 전체':'세계 전체';
+  openDialog('방문 기록 내보내기',`
+    <form id="visit-export">
+      <div class="visit-preview">
+        <strong></strong>
+        <ol aria-label="저장할 방문 기록" tabindex="0"></ol>
+      </div>
+      ${area?`<label><input type="checkbox" name="only" checked> ${esc(nameOf(area))}만 내보내기</label>`:''}
+      <fieldset><legend>파일 형식</legend>
+        <label><input type="radio" name="format" value="csv" checked>CSV <small>엑셀용</small></label>
+        <label><input type="radio" name="format" value="json">JSON <small>원문 보관용</small></label>
+      </fieldset>
+      <p>내가 방문 완료로 표시한 장소와 여행 이름·기간이 저장돼요. 파일을 공유할 때 주의하세요.</p>
+      <div role="status"></div>
+      <button type="submit" class="primary">${icon('download')} <span></span></button>
+    </form>`);
+  const form=$('visit-export');
+  const button=form.querySelector('button'),message=form.querySelector('[role=status]');
+  const controls=form.querySelectorAll('input');
+  let snapshot,source;
+  function preview(){
+    scope.area=form.elements.only?.checked?area:'';
+    snapshot=visitSnapshot(source,scope);
+    const count=snapshot.visits.length;
+    form.querySelector('strong').textContent=scope.tripId?source.trips.find(t=>t.id===scope.tripId).name:
+      scope.area?nameOf(scope.area):title;
+    form.querySelector('ol').innerHTML=snapshot.visits.map(v=>
+      `<li><b>${esc(v.place)}</b><small>${esc(v.province||v.country)}${scope.tripId?'':' · '+esc(v.trip)}</small></li>`).join('');
+    button.querySelector('span').textContent=count+'건 다운로드';
+    button.disabled=!count;
+    message.textContent=count?'':'저장할 방문 기록이 없어요. 지도를 새로고침해 주세요.';
+  }
+  if(area)form.elements.only.onchange=preview;
+  const controller=new AbortController();
+  dialog.addEventListener('close',()=>{controller.abort();form.remove();},{once:true});
+  const active=()=>dialog.open&&form.isConnected&&!controller.signal.aborted&&!main.hidden;
+  async function checkRecords(){
+    const format=form.elements.format.value;
+    if(!source)button.querySelector('span').textContent='목록 확인 중';
+    button.disabled=true;
+    controls.forEach(el=>el.disabled=true);
+    message.textContent='최신 방문 기록을 확인하고 있어요.';
+    try{
+      const latest=await request('/api/atlas',null,null,controller.signal);
+      if(!active())return;
+      if(!actor||latest.userId!==actor||(scope.tripId&&!latest.trips.some(t=>t.id===scope.tripId))){
+        fail({status:403});return;
+      }
+      if(!source){
+        source=latest;
+        controls.forEach(el=>el.disabled=false);
+        preview();
+        return;
+      }
+      const fresh=visitSnapshot(latest,scope);
+      if(JSON.stringify(fresh)!==JSON.stringify(snapshot)){
+        message.innerHTML='방문 기록이 바뀌었어요. 최신 목록을 확인해 주세요. '+retryLink;
+        button.hidden=true;
+        return;
+      }
+      const a=document.createElement('a');
+      a.download='Yeomoa-방문기록-'+new Intl.DateTimeFormat('sv-SE').format(new Date())+'.'+format;
+      a.href=URL.createObjectURL(visitFile(fresh.visits,format));
+      try{a.click();}finally{setTimeout(()=>URL.revokeObjectURL(a.href),30000);}
+      dialog.close();
+      say(fresh.visits.length+'건 다운로드를 요청했어요.');
+    }catch(error){
+      if(!active())return;
+      if([401,403,404].includes(error.status)){fail(error);return;}
+      message.textContent='저장하지 못했어요. 연결 상태를 확인한 뒤 다시 시도해 주세요.';
+      if(source)controls.forEach(el=>el.disabled=false);
+      else button.querySelector('span').textContent='목록 다시 불러오기';
+      button.disabled=false;
+    }
+  }
+  form.onsubmit=e=>{
+    e.preventDefault();
+    if(!button.disabled&&active())void checkRecords();
+  };
+  void checkRecords();
+}
+
 function picker(only){
   const record=only?groups().find(r=>r.code===region):null;
   openDialog(record?record.name+' 여행 기록':'여행 선택',trips.map((t,i)=>record&&!record.ids.has(t.id)?'':
@@ -372,8 +495,8 @@ function status(message,action=''){
 }
 const retryLink='<button class="primary" data-act="reload">다시 불러오기</button>';
 const home='<a class="primary" href="/#trips">내 여행으로</a>';
-async function request(url,body,key){
-  const response=await fetch(url,{cache:'no-store',...(body?{
+async function request(url,body,key,signal){
+  const response=await fetch(url,{signal,cache:'no-store',...(body?{
     method:'PUT',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf,'Idempotency-Key':key},
     body:JSON.stringify(body)
   }:{})});
@@ -495,6 +618,7 @@ document.addEventListener('click',e=>{
       document.querySelector('.palette [aria-pressed=true]').focus({preventScroll:true});
       break;
     case 'world':case 'korea':changeMode(d.act);document.querySelector('.tabs .on').focus({preventScroll:true});break;
+    case 'export':exportVisits();break;
     case 'pick':picker(false);break;
     case 'see':picker(true);break;
     case 'close':dialog.close();break;

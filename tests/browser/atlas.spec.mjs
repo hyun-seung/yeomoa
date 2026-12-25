@@ -1,7 +1,9 @@
+import {readFile} from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { test, expect } from '@playwright/test';
 
 test('여행 동선과 비공개 방문 지도, 횟수와 재시도', async ({page,context,baseURL},info)=>{
+  test.setTimeout(60000);
   const api=context.request;
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
@@ -50,10 +52,15 @@ test('여행 동선과 비공개 방문 지도, 횟수와 재시도', async ({pa
   await page.reload();
   await expect(page.locator('.pin')).toHaveCount(4);
   await expect(page.locator('.summary')).toContainText('0 / 4');
+  await expect(page.locator('[data-act=export]')).toHaveCount(0);
   await act('past');
   await expect(page.locator('#info')).toContainText('아직 방문 기록이 없어요');
   await act('route');
   await record(0);
+  await act('export');
+  expect(JSON.parse(await downloadVisits(page,'json'))).toEqual({visits:[
+    {trip:'동해안 <가을> 여행',tripStart:null,tripEnd:null,country:'대한민국',province:'서울',place:'서울역'}
+  ]});
   await record(1);
   await record(2);
   await page.locator('#panel [data-step="3"]').click();
@@ -74,6 +81,17 @@ test('여행 동선과 비공개 방문 지도, 횟수와 재시도', async ({pa
   await expect(page.locator('#paper [data-code="42"]')).toHaveClass(/grade-3/);
   await snap('korea');
   await page.locator('#panel [data-code="42"]').click();
+  await act('export');
+  const only=page.locator('#visit-export [name=only]');
+  await expect(only).toBeChecked();
+  await only.uncheck();
+  await expect(page.locator('#visit-export [type=submit]')).toHaveText('7건 다운로드');
+  await only.check();
+  await expect(page.locator('#visit-export [type=submit]')).toHaveText('4건 다운로드');
+  await snap('export');
+  const selected=JSON.parse(await downloadVisits(page,'json')).visits;
+  expect(selected).toHaveLength(4);
+  expect(selected.every(x=>x.province==='강원')).toBe(true);
   await act('in');
   const transform=await page.locator('#paper g').getAttribute('transform');
   await act('uniform');
@@ -108,7 +126,12 @@ test('여행 동선과 비공개 방문 지도, 횟수와 재시도', async ({pa
   await page.locator('#panel [data-step="2"]').click();
   const marks=(await (await api.get('/api/atlas')).json()).marks;
   const mark=marks.find(m=>m.label==='속초');
+  await act('export');
+  await expect(page.locator('#visit-export [type=submit]')).toHaveText('3건 다운로드');
   await write(path+'/atlas',{sourceKey:mark.sourceKey,region:null,visited:false,version:mark.version},'PUT');
+  await page.locator('#visit-export [type=submit]').click();
+  await expect(page.locator('#visit-export [role=status]')).toContainText('기록이 바뀌었어요');
+  await act('close');
   await act('visit');
   await expect(page.locator('#status')).toContainText('다른 변경');
   await act('reload');
@@ -131,4 +154,84 @@ test('여행 동선과 비공개 방문 지도, 횟수와 재시도', async ({pa
   await act('korea');
   await expect(page.locator('#paper [data-code="49"]')).toHaveClass(/grade-1/);
   expect(errors).toEqual([]);
+});
+
+async function downloadVisits(page,format){
+  await expect(page.locator('#visit-export [type=submit]')).toBeEnabled();
+  await page.locator('#visit-export [value='+format+']').check();
+  const [file]=await Promise.all([
+    page.waitForEvent('download'),
+    page.locator('#visit-export [type=submit]').click()
+  ]);
+  expect(file.suggestedFilename()).toMatch(new RegExp('^Yeomoa-방문기록-.*\\.'+format+'$'));
+  return readFile(await file.path(),'utf8');
+}
+
+test('내보내기 범위, 원문, 통신 실패, 취소, 계정 변경',async ({page,isMobile})=>{
+  // A deterministic substitute complements the live visits in the map flow.
+  const trip={id:'local-id',name:'=1+2,"여행"',startDate:'2031-01-02',endDate:'2031-01-03'};
+  const point={tripId:trip.id,version:1,visited:true};
+  const data={userId:'current',trips:[trip],marks:[
+    {...point,sourceKey:'one',region:'11',label:'@서울, "숲"'},
+    {...point,sourceKey:'two',region:'11',label:'@서울, "숲"'},
+    {...point,sourceKey:'three',region:'JPN',label:'교토'},
+    {...point,sourceKey:'four',region:'42',label:'미방문',visited:false}
+  ]};
+  let outcome='ok',downloads=0;
+  page.on('download',()=>downloads++);
+  await page.route('/api/session',r=>r.fulfill({json:{user:{id:'current'}}}));
+  await page.route('/api/atlas',async r=>{
+    if(outcome==='retry')return r.abort();
+    if(outcome==='wait')return r.fulfill({json:await delayed});
+    return r.fulfill({json:outcome==='account'?{...data,userId:'other'}:data});
+  });
+  if(isMobile)await page.setViewportSize({width:320,height:680});
+  await page.goto('/atlas.html');
+  const open=()=>page.locator('[data-act=export]').click();
+  const submit=page.locator('#visit-export [type=submit]');
+  await open();
+  await expect(submit).toHaveText('3건 다운로드');
+  const csv=await downloadVisits(page,'csv');
+  expect(csv.charCodeAt(0)).toBe(0xfeff);
+  const lines=csv.split('\r\n');
+  expect(lines).toHaveLength(5);
+  expect(lines[1]).toBe(`"'=1+2,""여행""","2031-01-02","2031-01-03","대한민국","서울","'@서울, ""숲"""`);
+  expect(lines[2]).toBe(lines[1]);
+  expect(lines[3]).toContain('"일본","","교토"');
+  await page.locator('[data-act=korea]').click();
+  await open();
+  await expect(submit).toHaveText('2건 다운로드');
+  outcome='retry';
+  await submit.click();
+  await expect(page.locator('#visit-export [role=status]')).toContainText('다시 시도');
+  outcome='ok';
+  const json=JSON.parse(await downloadVisits(page,'json'));
+  const record={trip:trip.name,tripStart:trip.startDate,tripEnd:trip.endDate,country:'대한민국',province:'서울',place:'@서울, "숲"'};
+  expect(json).toEqual({visits:[record,record]});
+
+  let release;
+  const delayed=new Promise(resolve=>{release=resolve;});
+  await open();
+  await expect(submit).toBeEnabled();
+  outcome='wait';
+  const requested=page.waitForRequest('**/api/atlas');
+  await submit.click();
+  await requested;
+  await page.locator('[data-act=close]').click();
+  release(data);
+  await expect(page.locator('dialog')).not.toBeVisible();
+  outcome='ok';
+  await open();
+  await expect(submit).toBeEnabled();
+  outcome='account';
+  await submit.click();
+  await expect(page.locator('#status')).toContainText('접근할 수 없어요');
+  outcome='ok';
+  await page.reload();
+  await expect(page.locator('[data-act=export]')).toBeVisible();
+  outcome='account';
+  await open();
+  await expect(page.locator('#status')).toContainText('접근할 수 없어요');
+  await expect(page.locator('.visit-preview')).toHaveCount(0);
+  expect(downloads).toBe(2);
 });
