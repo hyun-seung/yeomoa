@@ -55,10 +55,18 @@ globalThis.createYeomoaPlaces = function({state, api, canWrite, expired, toast, 
     </li>`;
   }
 
+  const searchQuery = () => search.trim().toLocaleLowerCase('ko-KR');
+  const matchesSearch = (place,query) => [place.name,place.address || '']
+    .some(value => value.toLocaleLowerCase('ko-KR').includes(query));
+
+  function reveal(place) {
+    if (!matchesSearch(place,searchQuery())) search = '';
+    if (category !== place.category) category = 'all';
+  }
+
   function results(message = '') {
-    const query = search.trim().toLocaleLowerCase('ko-KR');
-    const rows = state.places.filter(place => (category === 'all' || place.category === category) &&
-      [place.name,place.address || ''].some(value => value.toLocaleLowerCase('ko-KR').includes(query)));
+    const query = searchQuery();
+    const rows = state.places.filter(place => (category === 'all' || place.category === category) && matchesSearch(place,query));
     // Stable sort keeps the original save order on ties without reordering the map.
     if (state.placeVotesEnabled && popular) rows.sort((a,b) => b.voteCount - a.voteCount);
     const noResults = state.places.length
@@ -168,5 +176,5 @@ globalThis.createYeomoaPlaces = function({state, api, canWrite, expired, toast, 
     results();
   }
 
-  return {mount, reset};
+  return {mount, reset, reveal};
 };

@@ -1,0 +1,220 @@
+@import url('../v3/style.css');
+:root{--bg:#f5f8f6;--sub:#536963;--ink:#162f29;--g:#03654f;--line:#dfe9e4;--mint:#e6f6ed}
+.top{height:74px}
+nav{transform:none;gap:clamp(14px,2.05vw,33px)}
+.logo{white-space:nowrap}
+.stages{display:flex;gap:2px;padding:4px;border-radius:30px;background:#eef3f0}
+.stages button{position:relative;min-height:33px;padding:0 13px;color:#536963;font-size:14px;font-weight:570;border-radius:25px;white-space:nowrap}
+.stages button:after{content:'';position:absolute;inset:-5px 0}
+.stages button[aria-pressed=true]{color:#fff;background:var(--g);box-shadow:0 2px 4px #124b3926}
+.profile{margin-left:16px}
+main.wrap{padding-top:26px}
+.scene,.stub{min-height:220px}
+.scene{padding-block:25px}
+.trip-name h1{font-size:42px}
+.party{margin-top:18px}
+.stub strong{font-size:40px;letter-spacing:-1.7px;white-space:nowrap}
+.stub .until{margin:10px 0 3px}
+.columns{gap:20px;margin:20px 0}
+.card{border-radius:21px;box-shadow:0 3px 9px #24403404;padding:21px 25px}
+.section h2{font-size:20px}
+.deadline{margin-top:10px;min-height:44px;background:#fff4e8;color:#8a481d;border-radius:11px;padding:7px 12px;font-size:14px;font-weight:570;justify-content:flex-start;text-align:left}
+.deadline .ico{width:17px}.deadline .ico:last-child{margin-left:auto}
+.bookings .booking{min-height:72px}
+.destination{gap:0}
+.next-head,.next-head>span,.next-name,.facts,.actions,.walk-summary{display:flex;align-items:center}
+.next-head{justify-content:space-between;margin-top:4px;font-size:15px;color:var(--g);font-weight:680}
+.next-head span{gap:7px}.next-head time{font-size:14px;color:var(--sub);font-weight:510}
+.next-name{gap:12px;margin:11px 0 6px}
+.next-name h2{font-size:30px;line-height:1.35;letter-spacing:-.05em}
+.next-name .chip{font-size:13px;border-radius:20px;background:#fff1e2}
+.facts{gap:6px;color:var(--sub);font-size:14px;margin:0 0 18px}
+.facts .ico{height:17px;width:17px}
+.facts i{height:12px;border-left:1px solid #cdd7d2;margin:0 5px}
+.street-map,.destination-photo{position:relative;display:block;width:100%;isolation:isolate;overflow:hidden;border-radius:14px;min-height:178px;flex:1;background:#efece5 url(route.svg) center / 100% 100% no-repeat}
+.street-map:after{position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px #2147390c;content:'';pointer-events:none}
+.destination-photo .photo{position:absolute;inset:0;width:100%;top:-30%}
+.street-map>svg{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.outline{stroke:white;stroke-width:10}
+.track{stroke:#00795b;stroke-width:5;stroke-dasharray:5 8}
+.from-point,.to-point{position:absolute;transform:translate(-50%,-50%)}
+.from-point{left:62.6%;top:25.7%;height:18px;width:18px;border-radius:50%;background:#347fea;border:3px solid white;box-shadow:0 0 0 7px #458def2e,0 2px 3px #32567540}
+.from-point span,.to-point span{position:absolute;font-size:13px;font-weight:680;white-space:nowrap;color:var(--ink);background:white;box-shadow:0 2px 6px #18373222;padding:6px 10px;border-radius:9px}
+.from-point span{left:50%;transform:translateX(-50%);bottom:19px}
+.to-point{width:38px;height:38px;left:27.22%;top:68%;transform:translate(-50%,-112%)}
+.to-point i{display:grid;place-items:center;width:100%;height:100%;border-radius:50% 50% 50% 5px;background:#077258;box-shadow:-1px 3px 8px #174d3144;transform:rotate(-45deg);border:2px solid white;color:white}
+.to-point .ico{transform:rotate(45deg)}
+.to-point span{top:calc(100% + 11px);left:50%;transform:translateX(-50%);color:var(--g)}
+.example{position:absolute;bottom:8px;right:10px;color:#566461;font-size:11px;padding:2px 5px;background:#ffffffda;border-radius:4px}
+.expand{position:absolute;right:12px;top:12px;width:33px;height:33px;border-radius:10px;background:white;display:grid;place-items:center;box-shadow:0 1px 5px #23433122}
+.expand .ico{width:17px;height:17px}
+.actions{gap:10px;margin-top:18px}
+.actions button{flex:1;min-height:48px;border-radius:13px;font-weight:650;font-size:15px}
+.primary,.primary:hover{color:white}
+.outline-btn{border:1px solid #bfd4ca;color:var(--g)}
+.today{padding-inline:24px}
+.events{display:grid;flex:1;margin-top:9px}
+.event{justify-content:stretch;text-align:left;gap:13px;padding:8px 12px;position:relative;min-height:68px;border-radius:13px}
+.event time{font-variant-numeric:tabular-nums;min-width:45px;font-size:15px;font-weight:640}
+.rail{width:20px;align-self:stretch;display:grid;place-items:center;position:relative;flex:none}
+.rail:before{content:'';position:absolute;width:2px;background:#dce8e2;inset:-8px auto}
+.event:first-child .rail:before{top:50%}
+.event:last-child .rail:before{bottom:50%}
+.rail i{z-index:1;position:relative;height:10px;width:10px;border:2px solid #a8bdb5;background:white;border-radius:50%;display:grid;place-items:center}
+.past .rail i{background:#388266;width:17px;height:17px;color:#fff;border:0}
+.rail .ico{height:12px;width:12px;stroke-width:3}
+.past time,.past b{color:var(--sub)}
+.upcoming{background:#e8f7ef;color:var(--g)}
+.upcoming .rail i{width:13px;height:13px;background:var(--g);box-shadow:0 0 0 4px #b9e3d1;border:none}
+.upcoming .chip{background:white}
+.event .photo{width:49px;border-radius:11px;flex:none}
+.event .grow{gap:2px}
+.event>.ico,.shortcut>.ico{color:#799188;width:17px}
+.shortcuts{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.shortcut{gap:15px;text-align:left;min-width:0;background:white;border-radius:18px;padding:17px 25px;border:1px solid var(--line)}
+.shortcut .tile{width:44px;height:44px;border-radius:13px}
+.wallet,.chart{color:var(--g);background:#e4f5ed}
+.bell{color:#7358b4;background:#efecfc}
+.shortcut progress{max-width:23%;height:7px}
+.shortcut .grow{gap:3px}
+.shortcut b{font-size:15px;line-height:1.4}
+.shortcut small{font-size:13px}
+.unread{width:7px;height:7px;background:#e6663b;border-radius:50%;flex:none}
+.saved{margin-top:24px}
+.mem-photo{overflow:hidden;width:100%;display:block;position:relative;min-height:184px;flex:1;border-radius:14px;margin-top:12px}
+.mem-photo .photo{position:absolute;left:0;width:100%;top:50%;transform:translateY(-50%)}
+.mem-photo>span:last-child{position:absolute;inset:auto 0 0;background:linear-gradient(transparent,#092d26cd);color:white;text-align:left;font-size:21px;font-weight:710;padding:42px 18px 16px}
+.mem-photo small{display:block;color:white;font-size:14px;font-weight:480;margin-top:6px}
+.memory-strip{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:10px}
+.memory-strip button{position:relative;border-radius:12px;overflow:hidden;aspect-ratio:1.35}
+.memory-strip .photo{width:100%}
+.memory-strip button:last-child span:last-child{position:absolute;inset:0;background:#14271c88;display:grid;place-items:center;font-size:20px;font-weight:700;color:white}
+.cost-overview{display:flex;gap:20px;align-items:center;padding:18px 0 20px;border-bottom:1px solid var(--line);margin-bottom:10px}
+.cost-overview h3,.bill h3{font-size:30px;line-height:1.5;letter-spacing:-.04em}
+.ring{width:100px;aspect-ratio:1;display:grid;place-items:center;background:conic-gradient(#148160 68.67%,#eaf2ee 0);border-radius:50%}
+.ring b{background:white;border-radius:50%;width:76%;aspect-ratio:1;display:grid;place-items:center;color:var(--g);font-size:20px}
+.balance{display:flex;align-items:center;justify-content:space-between;min-height:42px;font-size:15px}
+.balance.final{font-size:18px;color:var(--g);font-weight:680}
+.bill{background:var(--mint);border-radius:14px;padding:16px;color:var(--g);font-size:14px;margin-bottom:12px}
+.bill progress{display:block;width:100%;margin:10px 0}
+.person b{margin-left:auto}
+.walk-summary{gap:6px;margin:10px 0;color:var(--g);font-weight:650}
+dialog .street-map{height:186px}
+dialog .note{font-size:13px}
+dialog .stop{display:flex;align-items:center}
+dialog .stop time{margin-left:auto}
+@media(hover:hover){
+  .shortcut:hover,.outline-btn:hover{border-color:#98bbae}
+  .event:not(.upcoming):hover{background:#f5f8f6}
+  button.street-map:hover .expand{background:var(--mint)}
+}
+@media(max-width:1120px){
+  .switch{display:none}
+  .stages button{font-size:13px;padding:0 10px}
+  .current,.shortcuts{gap:16px}
+  .event{gap:8px;padding-inline:7px}
+  .event .photo{width:42px}
+  .shortcut{padding:15px;gap:10px}
+}
+@media(min-width:761px) and (max-width:980px){
+  .profile{display:none}
+  nav{gap:10px}nav a{font-size:14px;gap:4px}
+  .logo{font-size:21px;gap:5px}
+  .logo svg{width:26px}
+  .stages button{padding:0 8px;font-size:12px}
+}
+@media(max-width:900px){
+  .columns,.shortcuts{grid-template-columns:minmax(0,1fr)}
+  .scene,.stub{min-height:194px}
+  .street-map,.destination-photo{min-height:210px}
+  .shortcut{padding:14px 20px}
+}
+@media(max-width:760px){
+  .wrap{width:calc(100% - 32px)}
+  .top{height:62px;justify-content:space-between}
+  .profile{display:none}
+  .stages{margin-left:auto}
+  .stages button{min-height:32px;font-size:13px;padding:0 11px}
+  main.wrap{padding-top:16px}
+  .columns{gap:14px;margin:14px 0}
+  .card{padding:16px 18px 18px;border-radius:18px}
+  .next-name h2{font-size:25px}
+  .next-head{margin-top:0;font-size:14px}
+  .next-head time{font-size:12px}
+  .facts{font-size:13px;margin-bottom:14px;gap:4px}
+  .street-map,.destination-photo,dialog .street-map{height:162px;min-height:162px}
+  .actions{margin-top:14px}
+  .actions button{min-height:46px;font-size:14px}
+  .from-point span,.to-point span{font-size:12px;padding:4px 8px}
+  .event{padding-inline:5px;gap:8px;min-height:65px}
+  .event .grow b{font-size:15px}
+  .event .photo{width:41px}
+  .events{margin:0 -5px}
+  .event .rail{width:17px}
+  .event time{font-size:13px;min-width:37px}
+  .event .chip{padding:3px 5px}
+  .shortcuts{gap:12px}
+  .shortcut{padding:14px}
+  .shortcut .grow b{font-size:14px}
+  .section h2{font-size:18px}
+  .deadline{font-size:13px}
+  .mem-photo{min-height:157px}
+  .stub strong{font-size:26px;letter-spacing:-1.4px}
+  .stub .until{font-size:12px}
+  .trip-name h1{font-size:30px}
+  .ring{width:84px}
+  .cost-overview{gap:14px}
+  .cost-overview h3{font-size:26px}
+  footer.wrap{flex-wrap:wrap}
+}
+@media(max-width:580px){
+  .scene{min-height:191px;padding:16px 14px;background-size:100% 100%,max(100%,290px) 57%}
+  .trip-name h1{font-size:26px}
+  .scene .party{margin-top:auto}
+  .stub{min-height:0}
+  .dates span{display:none}
+}
+@media(max-width:380px){
+  .top .logo{font-size:20px;gap:5px}
+  .logo svg{width:26px}
+  .stages button{font-size:12px;padding:0 8px}
+  .card{padding:14px}
+  .event .chip{display:none}
+  .event .photo{width:36px}
+  .next-head span{gap:3px}
+  .facts{font-size:12px}
+  .facts i{margin:0 2px}
+  .stub strong{font-size:22px}
+  .cost-overview{gap:9px}
+  .deadline{font-size:12px;gap:4px;padding:6px}
+}
+
+/* A small schematic map for the private visit review. */
+.visit-map{position:relative;width:100%;height:clamp(205px,33dvh,270px);background:url(route.svg) left center/175% 135%;overflow:hidden;border-radius:15px}
+.visit-map svg{width:100%;height:100%}
+.visit-map button{position:absolute;transform:translate(-50%,-50%);border-radius:50%;width:32px;height:32px;font-weight:660;font-size:14px;background:white;color:var(--g);border:2px solid var(--g);box-shadow:0 1px 6px #113c3030}
+.visit-map button:before{position:absolute;inset:-5px;content:''}
+.visit-map button[aria-pressed=true],.visit-map button[aria-pressed=true]:hover{background:var(--g);color:white;border-color:white;box-shadow:0 0 0 4px #09634f44}
+.visit-map>span{position:absolute;bottom:12%;right:12%;color:#2b6180;font-size:14px}
+.visit-nav{display:flex;justify-content:space-between;align-items:center;margin-top:16px}
+.visit-nav button{font-size:14px;color:var(--g);font-weight:640;min-height:44px}
+.visit-nav b{font-size:13px}
+.visit-info{padding-top:10px}
+.tile.map{background:#e2f5ec;color:var(--g)}
+.stages button{transition:none}
+.stages button[aria-pressed=true]:not(:disabled):hover{color:white}
+@media(max-height:705px) and (max-width:580px){
+  .top{height:56px}
+  main.wrap{padding-top:11px}
+  .scene{min-height:166px;padding-block:11px}
+  .columns{margin:11px 0}
+  .destination .street-map,.destination-photo{min-height:137px;height:137px}
+  .next-name{margin:7px 0 3px}
+  .facts{margin-bottom:10px}
+  .actions{margin-top:10px}
+  .from-point span{bottom:15px}
+}
+@media(max-width:580px){
+  .scene{background-image:linear-gradient(180deg,#ecf8ef 0%,#ecf8ef 43%,#ecf8efd9 48%,transparent 67%),url('../v3/tokyo.webp')}
+  .dates{font-weight:620}
+}

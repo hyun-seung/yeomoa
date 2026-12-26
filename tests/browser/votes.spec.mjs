@@ -1,6 +1,9 @@
+import {exerciseToday} from './today-helpers.mjs';
 import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 import {test, expect} from '@playwright/test';
+
+test.use({timezoneId:'Asia/Tokyo'});
 
 test('장소 투표 · 동행자 집계와 인기순, 응답 유실, 오래된 표, 일정 연결', async ({page,context,browser,baseURL}, info) => {
   const errors = [];
@@ -149,4 +152,5 @@ test('장소 투표 · 동행자 집계와 인기순, 응답 유실, 오래된 �
     await other.close();
     await reader.close();
   }
+  await test.step('여행 중 요약과 오늘 일정 이동',()=>exerciseToday(context,owner,info));
 });

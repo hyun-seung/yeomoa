@@ -83,6 +83,31 @@
     const nights = Math.round((calendarDay(trip.endDate) - calendarDay(trip.startDate)) / 86400000);
     return `${prettyDate(trip.startDate, true)} – ${prettyDate(trip.endDate, trip.startDate.slice(0, 4) !== trip.endDate.slice(0, 4))}<span>${nights}박 ${nights + 1}일</span>`;
   }
+  function activeTripDay(trip, today) {
+    if (!today || !trip.startDate || !trip.endDate || today < trip.startDate || today > trip.endDate) return 0;
+    return 1 + (calendarDay(today) - calendarDay(trip.startDate)) / 86400000;
+  }
+
+  // Match the schedule's local calendar labels, then compare only unambiguous instants.
+  function dayEvents(plans, day, instant) {
+    const events = [];
+    for (const row of plans.entries) {
+      if (row.day !== day) continue;
+      const local = row.localTime ? day + 'T' + row.localTime : null;
+      events.push({row, local, zone:row.zone, at:local ? instant?.(local,row.zone) ?? null : null});
+    }
+    for (const row of plans.reservations) {
+      if (row.bookingStatus === 'cancelled') continue;
+      for (const edge of ['start','end']) {
+        const local = row[edge+'Local'], zone = row[edge+'Zone'];
+        if (local?.slice(0,10) !== day) continue;
+        const labels = row.type === 'flight' ? ['출발','도착'] : row.type === 'stay' ? ['체크인','체크아웃'] : ['시작','종료'];
+        events.push({row, local, zone, edge:labels[edge === 'start' ? 0 : 1], at:instant?.(local,zone) ?? null});
+      }
+    }
+    return events.sort((a,b) => (a.at ?? Infinity) - (b.at ?? Infinity));
+  }
+
   function todayInZone(zone) {
     try {
       const parts = new Intl.DateTimeFormat('en', {
@@ -197,6 +222,8 @@
     taskDueLabel,
     prettyDate,
     tripDates,
+    activeTripDay,
+    dayEvents,
     upcomingReservations,
     historyRow,
   });
