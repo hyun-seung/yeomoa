@@ -2,7 +2,7 @@
 
 globalThis.createYeomoaItinerary = function({
   state, content, api, getIdentity, bookingNames, canWrite, closeMap, tripHref, tripTools,
-  placeArt, heading, button, empty, reminderSettings, showDialog, closeDialog, formEnd, formError,
+  heading, button, empty, reminderSettings, showDialog, closeDialog, formEnd, formError,
   setBusy, expired, toast, loadView,
 }) {
   const {esc, icon, shiftDay} = globalThis.YeomoaPresentation;
@@ -12,56 +12,6 @@ globalThis.createYeomoaItinerary = function({
   let selectedDay = '';
   let routeMode = 'auto';
   let itineraryTrip;
-
-  function todayPanel(events, day, now) {
-    const schedule = tripHref('schedule')+'/'+day;
-    const next = events.find(e => e.at !== null && e.at >= Math.floor(now/60000)*60000);
-    const href = e => tripHref(e.edge ? 'bookings' : 'schedule')+'/'+esc(e.row.id);
-    const linked = e => !e.edge && e.row.placeId && !e.row.placeDeleted && state.places.find(p=>p.id===e.row.placeId);
-    const time = e => e.local ? esc(e.local.slice(11,16)) : '미정';
-    const details = e => [
-      e.edge ? e.edge+' · '+bookingNames[e.row.bookingStatus] : e.row.placeDeleted ? '삭제된 장소' : '',
-      !e.local ? '시간 미정' : e.at===null ? '시각 확인 필요' : '',
-      e.zone,
-    ].filter(Boolean).map(esc).join(' · ');
-    const heading = `<div class="section"><h2>${icon('schedule')}오늘의 일정 <span>${events.length}</span></h2>
-      <a href="${schedule}" aria-label="오늘 일정 전체 보기">전체 보기 ${icon('right')}</a></div>`;
-    const date = esc(globalThis.YeomoaPresentation.prettyDate(day))+' · 기기 기준';
-    if (!events.length) return `<section class="panel today-empty">${heading}
-      <p>${date} · 오늘 등록된 일정이 없어요.</p>
-      <a class="text-link" href="${schedule}">${canWrite()?'오늘 일정 짜기':'일정 보기'} ${icon('arrow')}</a></section>`;
-
-    const place = next && linked(next);
-    const directions = place && state.mapsEnabled && globalThis.YeomoaMaps?.directionsUrl(place);
-    const lead = next && Math.max(0,Math.ceil((next.at-now)/60000));
-    const remaining = !lead ? '지금' : lead<60 ? lead+'분 후' : Math.floor(lead/60)+'시간 '+(lead%60 ? lead%60+'분 ' : '')+'후';
-    const untimed = events.filter(e=>e.at===null).length;
-    const subtitle = next ? [time(next),details(next)].filter(Boolean).join(' · ') :
-      untimed ? '시간이 미정이거나 확인이 필요한 일정이 '+untimed+'개 있어요.' : '전체 일정에서 오늘의 동선을 다시 볼 수 있어요.';
-    const title = next ? esc(next.row.title) : untimed ? '시간을 확인해 주세요' : '오늘 예정된 시각이 모두 지났어요';
-    const primary = directions
-      ? `<a class="primary" href="${esc(directions)}" target="_blank" rel="noopener noreferrer" aria-label="Google 지도에서 길찾기 · 새 창">${icon('map')}길찾기 ${icon('arrow')}</a>`
-      : `<a class="primary" href="${next ? href(next) : schedule}">${icon(next?.edge?'bookings':'schedule')}${next?.edge?'예약 상세':'일정 보기'}</a>`;
-    const booking = tripHref('bookings');
-    const first = Math.min(Math.max(events.length-5,0),next ? Math.max(0,events.indexOf(next)-1) : events.length);
-    return `<div class="columns today-grid">
-      <section class="panel next-stop">
-        <div class="next-label"><b>${icon(place?'pin':'clock')}${place?'다음 목적지':next?.edge?'다음 예약':next?'다음 일정':'오늘의 여행'}</b><small>${date}</small></div>
-        <div class="next-name"><h2>${title}</h2>${next?`<span>${remaining}</span>`:''}</div>
-        <p>${subtitle}</p>
-        ${place ? `<a class="next-place" href="${tripHref('map')}/${esc(place.id)}/${day}">${placeArt(place)}
-          <span><b>${esc(place.name)}</b><small>${esc(place.address || '저장 장소 보기')}</small></span>${icon('right')}</a>` : ''}
-        <div class="next-links">${primary}<a class="secondary" href="${booking}">${icon('clip')}예약 자료</a></div>
-      </section>
-      <section class="panel day-list">${heading}
-        ${events.slice(first,first+5).map(e=>`<a class="today-row${e===next?' is-next':''}" href="${href(e)}">
-          <time>${time(e)}</time><i aria-hidden="true"></i>
-          <span><b>${esc(e.row.title)}</b><small>${details(e)}</small></span>
-          ${e===next?'<strong>다음</strong>':''}${icon('right')}</a>`).join('')}
-        <p>각 장소의 현지 시각 · ${events.length>5?'전체 중 5개 표시 · ':''}시간순${untimed?' · 시각 미확정 '+untimed+'개':''}</p>
-      </section>
-    </div>`;
-  }
 
   function itineraryDays() {
     return [...new Set([...state.itinerary.entries.map(row=>row.day),...state.itinerary.reservations.flatMap(row=>[row.startLocal?.slice(0,10),row.endLocal?.slice(0,10)]).filter(Boolean)])].sort();
@@ -265,7 +215,7 @@ globalThis.createYeomoaItinerary = function({
   }
 
   return {
-    todayPanel, chooseInitialDay, renderSchedule, latestPlan, savePlan, change, act,
+    chooseInitialDay, renderSchedule, latestPlan, savePlan, change, act,
     handles: action => actions.has(action),
     get day() { return selectedDay; },
     set day(value) { selectedDay = value; },

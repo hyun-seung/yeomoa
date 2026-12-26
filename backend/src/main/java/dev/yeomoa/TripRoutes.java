@@ -14,33 +14,28 @@ import org.springframework.stereotype.Component;
 @Component
 final class TripRoutes {
     private static final Pattern TRIP = Pattern.compile(
-        "/api/trips/([a-zA-Z0-9-]+)(?:/(tasks|task-templates|members|invitations|expenses|settlements|budgets|archive|copy|admin-transfer|leave|remove-member)(?:/([a-zA-Z0-9-]+))?)?");
+        "/api/trips/([a-zA-Z0-9-]+)(?:/(members|invitations|expenses|settlements|budgets|archive|copy|admin-transfer|leave|remove-member)(?:/([a-zA-Z0-9-]+))?)?");
     private static final Pattern HISTORY = Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/history");
 
     private static final Pattern HISTORY_READ = Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/history/read");
     private static final Pattern ATLAS = Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/atlas");
     private final AtlasService atlas;
-    private static final Pattern PERSONAL = Pattern.compile("/api/my-task-templates(?:/([a-zA-Z0-9-]+))?");
-    private final PersonalTemplates personal;
     private final ExpenseService expenses;
     private final TripService trips;
     private final TripLifecycle lifecycle;
-    private final PreparationService tasks;
     private final HistoryService history;
     private final ScheduleReminders reminders;
     private final AuthenticationService auth;
     private final ApiRequests requests;
     private final MutationService mutations;
 
-    TripRoutes(TripLifecycle lifecycle, ExpenseService expenses, AtlasService atlas, TripService trips, PreparationService tasks, HistoryService history,
-               AuthenticationService auth, ApiRequests requests, MutationService mutations, ScheduleReminders reminders, PersonalTemplates personal) {
-        this.personal = personal;
+    TripRoutes(TripLifecycle lifecycle, ExpenseService expenses, AtlasService atlas, TripService trips, HistoryService history,
+               AuthenticationService auth, ApiRequests requests, MutationService mutations, ScheduleReminders reminders) {
         this.reminders = reminders;
         this.atlas = atlas;
         this.expenses = expenses;
         this.lifecycle = lifecycle;
         this.trips = trips;
-        this.tasks = tasks;
         this.history = history;
         this.auth = auth;
         this.requests = requests;
@@ -52,18 +47,6 @@ final class TripRoutes {
         String path = request.getRequestURI();
         String method = request.getMethod();
         String actor = session.userId();
-        var library = PERSONAL.matcher(path);
-        if (library.matches()) {
-            String id = library.group(1);
-            if (id==null && method.equals("GET")) {
-                send(response,200,requests.read(session,()->Map.of("userId",actor,"templates",personal.list(actor))));
-            } else if (id==null && method.equals("POST") || id!=null && List.of("PUT","DELETE").contains(method)) {
-                Object raw = requests.body(request);
-                send(response,mutations.mutate(session,request.getHeader("Idempotency-Key"),method,path,raw,
-                    ()->{},()->personal.save(actor,method,id,raw)),false);
-            } else throw DomainFailure.notFound();
-            return;
-        }
         if (path.equals("/api/trips")) {
             if (method.equals("GET")) {
                 send(response, 200, requests.read(session, () -> Map.of("trips", trips.list(actor))));
@@ -149,10 +132,6 @@ final class TripRoutes {
         if (collection.equals("invitations") && id == null) {
             return Map.of("invitations", trips.pendingInvitations(trip, actor));
         }
-        if (collection.equals("tasks")) {
-            if (id == null) return tasks.list(trip, actor);
-            return tasks.detail(trip, id, actor);
-        }
         throw DomainFailure.notFound();
     }
 
@@ -195,7 +174,6 @@ final class TripRoutes {
         // Check access before reading the body. Recheck inside the transaction, including on replay.
         boolean admin = "invitations".equals(collection) || "members".equals(collection);
         trips.member(trip, actor, admin ? "admin" : "write", false);
-        if ("tasks".equals(collection) && id != null) tasks.checkWriteAccess(trip, id, actor);
         Object raw = requests.body(request);
         if ("budgets".equals(collection)) {
             if (id == null || !List.of("PUT","DELETE").contains(method)) throw DomainFailure.notFound();
@@ -212,32 +190,10 @@ final class TripRoutes {
             }
             throw DomainFailure.notFound();
         }
-        if ("task-templates".equals(collection) && id == null && method.equals("POST")) {
-            return mutations.mutate(session, key, method, path, raw,
-                () -> trips.member(trip, actor, "write", true),
-                () -> tasks.applyTemplate(trip, actor, raw instanceof Map<?,?> body && body.containsKey("personalId")
-                        ? personal.select(actor,raw) : PreparationRequests.template(raw)));
-        }
         if (collection == null && method.equals("PUT")) {
             return mutations.mutate(session, key, method, path, raw,
                 () -> trips.member(trip, actor, "write", true),
                 () -> trips.update(actor, trip, trips.input(raw, true)));
-        }
-        if ("tasks".equals(collection)) {
-            if (method.equals("POST") && id == null || method.equals("PUT") && id != null) {
-                return mutations.mutate(session, key, method, path, raw, () -> {
-                    trips.member(trip, actor, "write", false);
-                    if (id != null) tasks.checkWriteAccess(trip, id, actor);
-                }, () -> {
-                    var input = PreparationRequests.task(raw, id != null);
-                    tasks.authorize(trip, id, actor, input);
-                    return id == null ? tasks.create(trip, actor, input) : tasks.update(trip, id, actor, input);
-                });
-            }
-            if (method.equals("DELETE") && id != null) {
-                return mutations.mutate(session, key, method, path, raw,
-                    () -> tasks.authorize(trip, id, actor, null), () -> tasks.delete(trip, id, actor, raw));
-            }
         }
         if ("members".equals(collection) && id != null && method.equals("PUT")) {
             return mutations.mutate(session, key, method, path, raw,

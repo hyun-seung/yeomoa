@@ -11,6 +11,21 @@ class PersonalTemplatesTest extends ApiTestSupport {
     private static final List<String> ITEMS=List.of("여권 확인","여행자 보험","물, 간식 & <컵>");
     private static final Map<String,Object> DRAFT=Map.of("title","출국 전", "names",ITEMS);
 
+    @Test void templateAndTaskPathsRejectUnsupportedOperationsWithoutAddingTasks() throws Exception {
+        Client owner = actor(null, null);
+        String base = "/api/trips/" + trip(owner);
+        for (String path : List.of(PATH + "/extra", base + "/task-templates", base + "/tasks/item/extra")) {
+            assertEquals(404, owner.get(path).status(), path);
+        }
+        for (String path : List.of(PATH + "/extra", base + "/task-templates/item", base + "/tasks/new/item")) {
+            assertEquals(404, owner.write("POST", path, DRAFT).status(), path);
+        }
+        assertEquals(404, owner.write("PUT", PATH, DRAFT).status());
+        assertEquals(404, owner.write("DELETE", base + "/tasks", Map.of()).status());
+        assertTrue(rows(owner.get(base + "/tasks").data(), "tasks").isEmpty());
+        assertTrue(rows(owner.get(PATH).data(), "templates").isEmpty());
+    }
+
     @Test void privateLibraryAndActorScopedReplay() throws Exception {
         Client owner=actor(null,null), other=actor(null,null);
         String key=Sql.id();

@@ -14,6 +14,7 @@ const staticFiles = new Map([
   ['/preparation.js', ['public/preparation.js', 'text/javascript; charset=utf-8']],
   ['/pending.js', ['public/pending.js', 'text/javascript; charset=utf-8']],
   ['/itinerary.js', ['public/itinerary.js', 'text/javascript; charset=utf-8']],
+  ['/home.js', ['public/home.js', 'text/javascript; charset=utf-8']],
   ['/places.js', ['public/places.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['public/app.js', 'text/javascript; charset=utf-8']],
   ['/offline.html', ['public/offline.html', 'text/html; charset=utf-8']],

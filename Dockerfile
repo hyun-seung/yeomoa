@@ -23,7 +23,7 @@ COPY backend/src/main/resources/db/migration/V16__personal_task_templates.sql ba
 COPY public/export.html public/export.css public/export.js public/
 COPY public/expenses.html public/expenses.css public/expenses.js public/
 COPY public/atlas.html public/atlas.css public/atlas.js public/atlas-geo.js public/
-COPY public/index.html public/app.css public/collaboration.css public/planning.css public/app.js public/presentation.js public/reminders.js public/preparation.js public/pending.js public/itinerary.js public/places.js public/maps.js public/offline.html public/offline.js public/sw.js public/tokyo.webp public/sky.webp public/places.webp public/
+COPY public/index.html public/app.css public/collaboration.css public/planning.css public/app.js public/presentation.js public/reminders.js public/preparation.js public/pending.js public/itinerary.js public/places.js public/home.js public/maps.js public/offline.html public/offline.js public/sw.js public/tokyo.webp public/sky.webp public/places.webp public/
 COPY assets/brand/yeomoa-icon.png assets/brand/yeomoa-icon.png
 RUN --mount=type=cache,target=/root/.m2 cd backend && mvn -B -ntp -Dmaven.test.skip=true package
 

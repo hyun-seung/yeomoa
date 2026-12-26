@@ -1,4 +1,4 @@
-const { icon, esc, departure, activeTripDay, dayEvents, localToday, shiftDay, prettyDate, tripDates, upcomingReservations, historyRow } = globalThis.YeomoaPresentation;
+const { icon, esc, localToday, shiftDay, prettyDate, historyRow } = globalThis.YeomoaPresentation;
 const roleNames = {admin:'관리자', editor:'편집자', viewer:'열람자'};
 const bookingNames = {pending:'예약 대기',confirmed:'예약 확정',cancelled:'예약 취소'};
 const paymentNames = {unpaid:'미결제',paid:'결제 완료','on-arrival':'현장 결제',refunded:'환불 완료'};
@@ -15,7 +15,7 @@ let showOwners = false;
 let authMode = 'login';
 let authNotice = '';
 let opener;
-let toastTimer, homeTimer;
+let toastTimer;
 const intents = new Map();
 const uploadQueues = new Map();
 let activeUpload;
@@ -97,7 +97,7 @@ async function clearOfflineData() {
   catch { toast('기기 저장본을 지우지 못했어요. 브라우저 사이트 데이터를 삭제해 주세요.'); }
 }
 function clearIdentity(purge=true) {
-  clearTimeout(homeTimer);
+  homeUI.reset();
   if(purge)void clearOfflineData();
   discardHistory();
   closeMap();
@@ -510,19 +510,6 @@ function resourceMessage(name,label) {
   if(!resource || resource.status==='ready')return '';
   return resource.status==='loading' ? `<p class="resource-status" role="status">${label} 불러오는 중이에요.</p>` : `<div class="resource-status resource-error" role="status"><p>${label}을 불러오지 못했어요. ${esc(resource.message)}</p><button type="button" class="text-link" data-action="retry-resource" data-resource="${name}">${label} 다시 불러오기 ${icon('arrow')}</button></div>`;
 }
-function ticket() {
-  const trip=state.trip, active=activeTripDay(trip,state.homeDate);
-  const d=active ? {label:'여행 중',number:active,detail:active+'일차'}
-    : trip.endDate && trip.endDate<state.homeDate ? {label:'여행 완료',number:'✓'} : departure(trip.startDate);
-  const ready=state.resources.members?.status==='ready';
-  return `<section class="ticket ${isTokyo()?'tokyo':'neutral'}" aria-label="여행 정보"><div class="scene">
-    <div class="where">${isTokyo()?'<span class="flag" aria-hidden="true"></span>':icon('pin')}<span>${esc(trip.destination)}</span></div>
-    <div class="trip-name"><h1 class="${trip.name.length>9?'long':''}">${esc(trip.name)}</h1>${canWrite()?'<button type="button" class="pen" data-action="edit-trip" aria-label="여행 정보 수정">'+icon('edit')+'</button>':''}</div>
-    <div class="dates">${icon('schedule')}<div>${tripDates(trip)}</div></div>
-    ${ready?`<button type="button" data-action="people" class="party"><span class="avatars" aria-hidden="true">${state.members.slice(0,3).map((m,i)=>`<span class="avatar a${i}">${esc(Array.from(m.displayName)[0])}</span>`).join('')}</span><span>동행 ${state.members.length}명</span>${icon('right')}</button>`:resourceMessage('members','동행')}
-    </div><div class="stub"><div class="air" aria-hidden="true"><i></i>${icon('plane')}<i></i></div><div class="until">${d.label}</div><strong style="--count-length:${String(typeof d.number==='number'?d.detail:d.number).length}">${typeof d.number==='number'?d.detail:d.number}</strong><div class="barcode" aria-hidden="true"></div><div class="code">${trip.startDate?trip.startDate.replaceAll('-','.'):'날짜 미정'}</div></div></section>`;
-}
-const section=(key,title,count='')=>`<div class="section"><h2>${icon(key)}${title}${count!==''?`<span>${count}</span>`:''}</h2><a href="${tripHref(key)}" aria-label="${title} 전체 보기">전체 보기 ${icon('right')}</a></div>`;
 function bookingRow(item) {
   const type={flight:'plane',stay:'stay',transport:'train',tour:'pin',other:'bookings'}[item.type];
   const full=currentRoute().screen==='bookings';
@@ -535,36 +522,6 @@ function placeArt(place) {
   const i=place.category==='cafe'?1:isTokyo()?known[place.name]:undefined;
   return i===undefined?`<span class="art generic-art" aria-hidden="true">${icon(place.category)}</span>`:`<span class="art" aria-hidden="true"><span class="photo" style="background-position:${i%4*100/3}% ${i<4?0:100}%"></span></span>`;
 }
-function homePlace(place) {
-  return `<a class="place" href="${tripHref('map')}/${place.id}" data-place-link="${place.id}">${placeArt(place)}<b>${esc(place.name)}</b><small>${esc([place.address,placeCategories[place.category]].filter(Boolean).join(' · '))}</small></a>`;
-}
-function todayContent() {
-  const status=resourceMessage('itinerary','오늘 일정');
-  return status ? '<section class="panel today-empty">'+status+'</section>'
-    : itineraryUI.todayPanel(state.resources.itinerary.events,state.homeDate,Date.now());
-}
-
-// Keep the countdown current without refetching or replacing the rest of the page.
-function tickHome() {
-  clearTimeout(homeTimer);
-  const route=currentRoute();
-  if (!state.user || !state.trip || !state.homeDate || route.screen!=='home' || route.tripId!==state.trip.id) return;
-  if (!document.hidden && !dialog.open) {
-    if (state.homeDate!==localToday() && navigator.onLine) return void loadView();
-    const panel=content.querySelector('.today-home');
-    if (panel && state.resources.itinerary?.status==='ready') {
-      const focused=panel.contains(document.activeElement) ? document.activeElement : null;
-      const index=focused ? [...panel.querySelectorAll('a')].indexOf(focused) : -1;
-      panel.innerHTML=todayContent();
-      if (focused) {
-        const links=[...panel.querySelectorAll('a')];
-        const target=links[index]?.href===focused.href ? links[index] : links.find(a=>a.href===focused.href);
-        (target||panel).focus({preventScroll:true});
-      }
-    }
-  }
-  homeTimer=setTimeout(tickHome,60000-Date.now()%60000+25);
-}
 function renderTrip() {
   const prep=currentRoute().screen==='prep';
   const tasks=prep?state.tasks.filter(t=>filter==='all'||t.status===filter):state.tasks.slice(0,5);
@@ -576,10 +533,13 @@ function renderTrip() {
     content.innerHTML=heading('', '출발 전 할 일','필요한 것만 적고, 끝낸 일은 체크하세요.',canWrite()?`<div class="prep-actions">${templates}${button('add-task',icon('plus')+'할 일 추가')}</div>`:'')+readOnly+deadlineSettings()+`<section class="panel focus">${ready?progressBlock():''}<div class="prep-toolbar"><div class="filter-row" aria-label="준비 상태 필터">${[['all','전체'],...Object.entries(statusNames)].map(([value,label])=>`<button class="chip" type="button" data-action="filter" data-value="${value}" aria-pressed="${filter===value}">${label}</button>`).join('')}</div><button class="secondary" type="button" data-action="owners" aria-pressed="${showOwners}">${icon('people')}담당 ${showOwners?'숨기기':'보기'}</button></div>${resourceMessage('members','동행')}${taskList}<p class="hint">내가 볼 수 있는 항목 기준 · ‘해당 없음’은 준비율에서 제외해요. 나만 보기 항목은 작성자만 볼 수 있어요.</p></section>`;
     return;
   }
-  const bookings=upcomingReservations(state.reservations, globalThis.YeomoaMaps?.uniqueInstant), bookingsReady=state.resources.reservations?.status==='ready';
-  const today=state.resources.itinerary ? `<div class="today-home" aria-live="off" tabindex="-1">${todayContent()}</div>` : '';
-  content.innerHTML=readOnly+ticket()+today+tripTools()+`<div class="columns"><section class="panel">${section('prep','출발 전 할 일')}${ready?progressBlock():''}${taskList}${canWrite()?button('add-task',icon('plus')+'할 일 추가','add')+(!state.tasks.length&&templates?`<div class="prep-start">${templates}</div>`:''):`<a class="add" href="${tripHref('prep')}">준비 전체 보기 ${icon('right')}</a>`}</section><section class="panel">${section('bookings','다가오는 예약')}<div class="bookings">${resourceMessage('reservations','예약')}${bookingsReady?(bookings.length?bookings.map(bookingRow).join(''):empty('다가오는 예약이 없어요.','예약의 현지 날짜와 취소 상태를 기준으로 보여드려요.')):''}</div>${state.itineraryEnabled?`<a class="add" href="${tripHref('schedule')}" data-first-day="true">${icon('schedule')}첫날 일정 보기 ${icon('right')}</a>`:`<a class="add" href="${tripHref('bookings')}">예약 전체 보기 ${icon('right')}</a>`}</section></div>`+(state.placesEnabled?`<section class="saved">${section('map','저장한 장소',state.resources.places?.status==='ready'?state.places.length:'')}${resourceMessage('places','장소')}${state.resources.places?.status==='ready'?(state.places.length?`<div class="gallery">${state.places.slice(0,4).map(homePlace).join('')}</div>`:empty('첫 장소를 모아 보세요.','이름만 적어도 저장할 수 있어요.',`<a class="text-link" href="${tripHref('map')}">장소 열기 ${icon('right')}</a>`)):''}</section>`:'');
+  content.innerHTML=readOnly+homeUI.summary({taskList,templates,progress:ready?progressBlock():''});
 }
+
+const homeUI = globalThis.createYeomoaHome({
+  state, content, dialog, currentRoute, reload:loadView, canWrite, tripHref, tripTools, resourceMessage,
+  isTokyo, placeArt, placeCategories, bookingNames, bookingRow, empty, button,
+});
 
 const placeList = globalThis.createYeomoaPlaces({
   state, api, canWrite, expired, toast, button, empty, placeArt, placeCategories,
@@ -927,7 +887,7 @@ async function loadResource(name,view=loadId,identity=identityId) {
     const data=await api(`/api/trips/${tripId}${resourcePaths[name]}`);
     if(view!==loadId||identity!==identityId||state.trip?.id!==tripId)return;
     if(name==='itinerary') {
-      state.resources.itinerary={status:'ready',events:dayEvents(data,state.homeDate,globalThis.YeomoaMaps?.uniqueInstant)};
+      state.resources.itinerary={status:'ready',events:homeUI.events(data)};
     } else {
       state[name]=data[name];
       state.resources[name]={status:'ready'};
@@ -946,8 +906,7 @@ async function loadResource(name,view=loadId,identity=identityId) {
   if(view===loadId&&identity===identityId&&state.trip?.id===tripId&&['home','prep'].includes(currentRoute().screen))renderTrip();
 }
 async function loadView(focus=false) {
-  clearTimeout(homeTimer);
-  state.homeDate=null;
+  homeUI.reset();
   discardHistory();
   closeMap();stopUpload();
   const id=++loadId, identity=identityId, route=currentRoute();
@@ -967,14 +926,10 @@ async function loadView(focus=false) {
       state.trip=data.trip;setReminders(data.reminders);renderShell();
       if(['home','prep'].includes(route.screen)) {
         if (route.taskId) filter='all';
-        const names=route.screen==='home'?['tasks','members','reservations',...(state.placesEnabled?['places']:[])]:['tasks','members'];
-        if (route.screen==='home') {
-          state.homeDate=localToday();
-          if(state.itineraryEnabled && activeTripDay(state.trip,state.homeDate)) names.push('itinerary');
-        }
+        const names=route.screen==='home'?homeUI.begin():['tasks','members'];
         names.forEach(name=>state.resources[name]={status:'loading'});renderTrip();
         await Promise.all(names.map(name=>loadResource(name,id,identity)));
-        if (route.screen==='home' && current()) tickHome();
+        if (route.screen==='home' && current()) homeUI.tick();
         if (route.taskId && current()) requestAnimationFrame(()=>{
           if (current()) document.getElementById('task-'+route.taskId)?.focus();
         });
@@ -1064,7 +1019,7 @@ const {
 
 const itineraryUI = globalThis.createYeomoaItinerary({
   state, content, api, getIdentity: () => identityId, bookingNames, canWrite, closeMap, tripHref, tripTools,
-  placeArt, heading, button, empty, reminderSettings, showDialog, closeDialog, formEnd, formError,
+  heading, button, empty, reminderSettings, showDialog, closeDialog, formEnd, formError,
   setBusy, expired, toast, loadView,
 });
 
@@ -1668,7 +1623,7 @@ window.addEventListener('focus',async ()=>{
   if(state.memberRolesEnabled && state.trip)void refreshTripPermissions();
   else void refreshAlerts();
 });
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){tickHome();void recheckPrivateTemplate();}});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){homeUI.tick();void recheckPrivateTemplate();}});
 window.addEventListener('pageshow',event=>{if(event.persisted)void recheckPrivateTemplate();});
 
 function currentInvitationDialog(context) {

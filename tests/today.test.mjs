@@ -2,8 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import '../public/maps.js';
 import '../public/presentation.js';
-import '../public/pending.js';
-import '../public/itinerary.js';
+import '../public/home.js';
 
 const {activeTripDay,dayEvents} = globalThis.YeomoaPresentation;
 const {uniqueInstant} = globalThis.YeomoaMaps;
@@ -52,7 +51,7 @@ test('일광절약시간 중복·누락 및 잘못된 시간대에 임의의 시
 test('삭제된 장소와 지도 비활성 상태에서는 길찾기 대신 일정 상세로 연결한다',()=>{
   const day='2030-03-26', now=Date.parse(day+'T08:00Z');
   const state={places:[{id:'p',name:'A&B',address:'한강'}],mapsEnabled:true};
-  const {todayPanel}=globalThis.createYeomoaItinerary({
+  const {todayPanel}=globalThis.createYeomoaHome({
     state, tripHref:s=>'#trip/t/'+s, canWrite:()=>false, placeArt:()=>'',
   });
   const row={id:'e',title:'<산책>',day,localTime:'09:00',zone:'UTC',placeId:'p',placeDeleted:true};
@@ -65,4 +64,23 @@ test('삭제된 장소와 지도 비활성 상태에서는 길찾기 대신 일�
   assert.doesNotMatch(render(),/길찾기/);
   assert.match(render(),/A&amp;B/);
   assert.doesNotMatch(todayPanel([],day,now),/오늘 일정 짜기/);
+});
+
+test('요약은 여행 기간과 서버 지원 여부에 따라 필요한 목록만 요청한다',()=>{
+  const today=globalThis.YeomoaPresentation.localToday();
+  const state={trip:{},placesEnabled:false,itineraryEnabled:false};
+  const home=globalThis.createYeomoaHome({state});
+  const base=['tasks','members','reservations'];
+  assert.deepEqual(home.begin(),base);
+  state.trip={startDate:today,endDate:today};
+  assert.deepEqual(home.begin(),base);
+  state.itineraryEnabled=true;
+  state.placesEnabled=true;
+  assert.deepEqual(home.begin(),[...base,'places','itinerary']);
+  const plans={entries:[{day:today,title:'점심'}],reservations:[]};
+  assert.equal(home.events(plans).length,1);
+  home.reset();
+  assert.equal(home.events(plans).length,0);
+  state.trip={startDate:'2000-02-28',endDate:'2000-02-29'};
+  assert.deepEqual(home.begin(),[...base,'places']);
 });

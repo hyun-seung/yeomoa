@@ -98,11 +98,13 @@ npm run verify
 ### 테스트를 추가할 때
 
 - Spring 통합 검사는 기능별 테스트 클래스에서 `@YeomoaIntegration`과 `ApiTestSupport`를 함께 사용합니다. 같은 Spring 컨텍스트가 파일 저장소의 잠금을 유지합니다. DB가 필요 없는 준비 규칙은 `PreparationDomainTest`에서 검사합니다.
-- Playwright의 여행 시나리오는 `template-helpers.mjs`에서 준비 템플릿을, 경비 시나리오는 `member-helpers.mjs`에서 동행 변경과 알림을 검사합니다. GitHub Actions에서는 실패 위치를 찾을 수 있도록 GitHub 리포터도 사용합니다.
+- 장소 투표 시나리오는 `today-helpers.mjs`에서 같은 테스트 계정으로 오늘의 일정과 장소 이동도 검사합니다. Playwright의 여행 시나리오는 `template-helpers.mjs`에서 준비 템플릿을, 경비 시나리오는 `member-helpers.mjs`에서 동행 변경과 알림을 검사합니다. GitHub Actions에서는 실패 위치를 찾을 수 있도록 GitHub 리포터도 사용합니다.
 - Node 첨부 검사는 20,000,001바이트를 보내 수신 한도를 확인합니다. 두 파일을 수신하는 동안 보낸 세 번째 요청은 5초 안에 `429 UPLOAD_BUSY`로 거절돼야 합니다. 5초는 테스트에서 응답을 기다리는 시간입니다.
 - `ExpensesTest`는 같은 두 동행자가 원화와 달러로 서로에게 갚을 돈이 있는 상황을 만듭니다. 달러를 일부 정산한 뒤 원화 합계·잔액·송금 추천이 그대로인지 PostgreSQL과 실제 API로 확인합니다.
 
 ### 화면 파일 구성
+
+`public/home.js`는 여행 요약에서 필요한 목록을 선택하고 티켓, 오늘의 여행, 준비·예약·저장 장소를 표시합니다. 여행 기간에는 남은 시간을 분마다 갱신합니다. 화면 이동과 로그아웃 때 `app.js`가 `homeUI.reset()`을 호출해 타이머와 요약 기준일을 정리합니다.
 
 `public/presentation.js`는 날짜 계산과 예약 요약, 변경 이력 표시를 담당합니다. `reminders.js`는 일정·마감 알림과 사용자별 설정을, `preparation.js`는 준비 항목과 템플릿 선택 화면을 관리합니다. `places.js`는 장소 목록·필터·투표를, `itinerary.js`는 날짜 선택과 일정 편집·순서 변경·충돌 처리를 담당합니다. `pending.js`는 장소 편집과 일정 저장에서 응답이 끊겼을 때 같은 탭에서 원래 요청을 복구합니다. `app.js`는 로그인과 세션 복원 시 기능 설정을 적용하고 화면과 공통 이벤트를 연결합니다.
 
@@ -110,7 +112,7 @@ npm run verify
 
 ### 서버 요청 처리 구조
 
-`ApiController`가 인증과 경로 분기를 맡고, `TripRoutes`가 여행·준비·초대·동행 권한과 변경 이력을 처리합니다. 장소·일정·예약 및 첨부는 각각 `PlaceRoutes`·`ItineraryRoutes`·`ReservationRoutes`에서 처리합니다.
+`ApiController`가 인증과 경로 분기를 맡고, `TripRoutes`가 여행·초대·동행 권한과 변경 이력을 처리합니다. `PreparationRoutes`는 체크리스트, 여행에 템플릿 추가, 계정별 내 템플릿 경로를 처리합니다. 장소·일정·예약 및 첨부는 각각 `PlaceRoutes`·`ItineraryRoutes`·`ReservationRoutes`에서 처리합니다.
 
 `ApiRequests`·`ApiResponses`는 JSON 변환과 인증된 조회·응답을 담당합니다. `JsonRequestBody`는 기존 16KiB 제한과 요청 기한 아래 비동기 입력을 읽으며, `StaticAssets`는 정확한 공개 경로와 GET·HEAD만 허용합니다. 정적 자산의 바이트·MIME·스크립트 순서·선택 nonce와 JSON 제한·중단·권한 재검사는 Spring 통합 검사에 포함됩니다.
 

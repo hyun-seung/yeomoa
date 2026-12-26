@@ -31,7 +31,7 @@ class StaticAssetsTest extends ApiTestSupport {
             "/app.js","text/javascript;charset=utf-8","/maps.js","text/javascript;charset=utf-8",
             "/offline.js","text/javascript;charset=utf-8","/sw.js","text/javascript;charset=utf-8",
             "/app.css","text/css;charset=utf-8","/assets/brand/yeomoa-icon.png","image/png"));
-        for (String path : List.of("/reminders.js", "/preparation.js", "/pending.js", "/itinerary.js", "/places.js")) types.put(path, "text/javascript;charset=utf-8");
+        for (String path : List.of("/reminders.js", "/preparation.js", "/pending.js", "/itinerary.js", "/places.js", "/home.js")) types.put(path, "text/javascript;charset=utf-8");
         for (String path : List.of("/collaboration.css", "/planning.css")) types.put(path, "text/css;charset=utf-8");
         for(var asset:types.entrySet()) {
             byte[] expected=new org.springframework.core.io.ClassPathResource("static"+asset.getKey()).getContentAsByteArray();
@@ -96,7 +96,7 @@ class StaticAssetsTest extends ApiTestSupport {
                     List<String> scripts=new ArrayList<>();
                     var matcher=java.util.regex.Pattern.compile("<script nonce=\"([^\"]+)\" src=\"([^\"]+)\" defer></script>").matcher(html);
                     while(matcher.find()) {assertEquals(nonce,matcher.group(1));scripts.add(matcher.group(2));}
-                    assertEquals(List.of("maps.js","presentation.js","reminders.js","preparation.js","pending.js","itinerary.js","places.js","offline.js","app.js"),scripts);
+                    assertEquals(List.of("maps.js","presentation.js","reminders.js","preparation.js","pending.js","itinerary.js","places.js","home.js","offline.js","app.js"),scripts);
                 }
             }
         }

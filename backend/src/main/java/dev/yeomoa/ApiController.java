@@ -20,12 +20,13 @@ public class ApiController implements ErrorController {
     private final AccountService accounts;
     private final MutationService mutations;
     private final TripRoutes trips;
+    private final PreparationRoutes preparation;
     private final ItineraryRoutes itinerary;
     private final PlaceRoutes places;
     private final ReservationRoutes reservations;
 
     ApiController(AccountService accounts, MutationService mutations, AuthenticationService auth, ApiRequests requests, StaticAssets assets,
-                  WebConfiguration.MapsSettings maps, TripRoutes trips, ItineraryRoutes itinerary,
+                  WebConfiguration.MapsSettings maps, TripRoutes trips, PreparationRoutes preparation, ItineraryRoutes itinerary,
                   PlaceRoutes places, ReservationRoutes reservations) {
         this.accounts = accounts;
         this.mutations = mutations;
@@ -34,6 +35,7 @@ public class ApiController implements ErrorController {
         this.assets = assets;
         this.maps = maps;
         this.trips = trips;
+        this.preparation = preparation;
         this.itinerary = itinerary;
         this.places = places;
         this.reservations = reservations;
@@ -105,10 +107,12 @@ public class ApiController implements ErrorController {
             return;
         }
 
+        var tasks = PreparationRoutes.PATH.matcher(path);
         var schedule = ItineraryRoutes.PATH.matcher(path);
         var place = PlaceRoutes.PATH.matcher(path);
         var reservation = ReservationRoutes.PATH.matcher(path);
-        if (schedule.matches()) itinerary.handle(request, response, session, schedule);
+        if (tasks.matches()) preparation.handle(request, response, session, tasks);
+        else if (schedule.matches()) itinerary.handle(request, response, session, schedule);
         else if (place.matches()) places.handle(request, response, session, place);
         else if (reservation.matches()) reservations.handle(request, response, session, reservation);
         else trips.handle(request, response, session);
