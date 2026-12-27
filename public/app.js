@@ -1,8 +1,7 @@
-const { icon, esc, localToday, shiftDay, prettyDate, historyRow } = globalThis.YeomoaPresentation;
+const { icon, esc, localToday, shiftDay, prettyDate } = globalThis.YeomoaPresentation;
 const roleNames = {admin:'관리자', editor:'편집자', viewer:'열람자'};
 const bookingNames = {pending:'예약 대기',confirmed:'예약 확정',cancelled:'예약 취소'};
-const paymentNames = {unpaid:'미결제',paid:'결제 완료','on-arrival':'현장 결제',refunded:'환불 완료'};
-const reservationTypes = {flight:'항공',stay:'숙소',transport:'교통',tour:'투어',other:'기타'};
+
 const placeCategories = {food:'식당',cafe:'카페',stay:'숙소',sight:'볼거리',shopping:'쇼핑',other:'기타'};
 const navItems = [['home','요약'], ['prep','준비'], ['bookings','예약'], ['map','장소'], ['schedule','일정']];
 const content = document.querySelector('#content');
@@ -14,24 +13,16 @@ let filter = 'all';
 let showOwners = false;
 let authMode = 'login';
 let authNotice = '';
-let opener;
+
 let toastTimer;
 const intents = new Map();
-const uploadQueues = new Map();
-let activeUpload;
 
 const placeWrites = globalThis.createYeomoaPendingWrites(state, 'places');
 const pendingPlaceWrites = placeWrites.entries;
 let disposeMap;
-let invitationDialog;
-let invitationExpiryTimer;
-const pendingInvitationRevocations = new Map();
-let memberDialog;
-let exitDialog;
-let historyDialog;
+
 let permissionSequence=0;
-let unreadRevision=0;
-const pendingMemberRoles=new Map();
+
 function closeMap() {disposeMap?.();disposeMap=null;}
 
 function isCalendarDay(value) {
@@ -99,27 +90,27 @@ async function clearOfflineData() {
 function clearIdentity(purge=true) {
   homeUI.reset();
   if(purge)void clearOfflineData();
-  discardHistory();
+  historyUI.discard();
   closeMap();
-  stopUpload();
+  attachments.reset();
   if (dialog.open) dialog.close();
   document.querySelector('#dialog-content').replaceChildren();
   placeWrites.clear();
   itineraryUI.reset();
-  for (const key of uploadQueues.keys()) { try { sessionStorage.removeItem('yeomoa-upload:' + key); } catch {} }
-  uploadQueues.clear();
+
   tripFilter='all';
   identityId++;
   loadId++;
   Object.assign(state, {user:null, trip:null, trips:[], tasks:[], members:[],places:[],placesEnabled:false,itineraryEnabled:false,itinerary:null,mapsEnabled:false,reservations:[],reservation:null,attachments:[],resources:{},completion:{done:0,total:0,percent:0}});
   intents.clear();
-  pendingInvitationRevocations.clear();
-  pendingMemberRoles.clear();
-  memberDialog=null;permissionSequence++;
+  invitations.reset();
+  members.reset();
+  permissionSequence++;
+
   state.memberRolesEnabled=false;
   state.adminTransferEnabled=false;
   state.memberExitEnabled=false;
-  exitDialog=null;
+
   state.historyEnabled=false;
   state.changeAlerts=false;
   state.tripExportEnabled=false;
@@ -260,7 +251,6 @@ async function refreshAlerts() {
   }
 }
 let alertTimer;
-
 
 function renderAuth() {
   const register = authMode === 'register';
@@ -510,12 +500,7 @@ function resourceMessage(name,label) {
   if(!resource || resource.status==='ready')return '';
   return resource.status==='loading' ? `<p class="resource-status" role="status">${label} 불러오는 중이에요.</p>` : `<div class="resource-status resource-error" role="status"><p>${label}을 불러오지 못했어요. ${esc(resource.message)}</p><button type="button" class="text-link" data-action="retry-resource" data-resource="${name}">${label} 다시 불러오기 ${icon('arrow')}</button></div>`;
 }
-function bookingRow(item) {
-  const type={flight:'plane',stay:'stay',transport:'train',tour:'pin',other:'bookings'}[item.type];
-  const full=currentRoute().screen==='bookings';
-  const start=item.startLocal ? `${prettyDate(item.startLocal.slice(0,10))} · ${item.startLocal.slice(11,16)}` : '일시 미정';
-  return `<a class="booking" href="${tripHref('bookings')}/${item.id}"><span class="tile ${type}">${icon(type)}</span><span class="grow"><b>${esc(item.title)}</b><small title="${esc(item.startZone||'일시 미정')}">${esc(start)}${full&&item.provider?' · '+esc(item.provider):''}</small></span><span class="meta">${full?`<span class="tag">${paymentNames[item.paymentStatus]}</span>`:''}<span class="tag ${item.bookingStatus==='confirmed'?'green':''}">${bookingNames[item.bookingStatus]}</span><small aria-label="첨부 ${item.fileCount}개">${icon('clip')} ${item.fileCount}</small></span>${icon('right')}</a>`;
-}
+
 function placeArt(place) {
   // These are decorative illustrations, never provider photos or evidence of a visit.
   const known={'센소지':0,'메구로강 벚꽃길':2,'도쿄 타워':3,'시부야 스크램블':4,'도쿄역':6,'가마쿠라 해변':7};
@@ -536,9 +521,54 @@ function renderTrip() {
   content.innerHTML=readOnly+homeUI.summary({taskList,templates,progress:ready?progressBlock():''});
 }
 
+// Pass live getters: a request may finish after navigation or an account change.
+const getIdentity = () => identityId;
+const getView = () => loadId;
+const clearIntent = key => intents.delete(key);
+const {
+  showDialog, closeDialog, formEnd, setBusy, syncRoleForm, formError, getOpener, rememberOpener,
+} = globalThis.createYeomoaDialogs({
+  state, dialog, content, button, canWrite, expired,
+  syncTemplateSubmit: form => syncTemplateSubmit(form),
+  discardHistory: () => historyUI.discard(),
+  onClose() {
+    invitations.close();
+    members.close();
+  },
+});
+const historyUI = globalThis.createYeomoaHistory({
+  state, dialog, button, getIdentity, getView, currentRoute, rememberOpener,
+  api, applyUnread, expired, historyAccessLost, toast,
+});
+const invitations = globalThis.createYeomoaInvitations({
+  state, content, dialog, roleNames, currentRoute, getIdentity, api, intentKey, clearIntent,
+  button, heading, setBusy, formError, expired, toast,
+});
+const members = globalThis.createYeomoaMembers({
+  state, dialog, roleNames, currentRoute, getIdentity, getView, getOpener, rememberOpener,
+  api, button, showDialog, setBusy, expired, toast, invitations, applyTripRole,
+  refreshTripPermissions, historyAccessLost, clearOfflineData, loadView,
+  onLeave() {
+    discardTripView();
+    tripFilter = 'all';
+  },
+});
+const attachments = globalThis.createYeomoaAttachments({
+  state, dialog, currentRoute, getIdentity, getView, api, intentKey, handlePermissionDenial,
+  canWrite, expired, toast, showDialog, closeDialog, setBusy, formError, formEnd, button,
+});
+const reservations = globalThis.createYeomoaReservations({
+  state, content, getIdentity, currentRoute, canWrite, api, intentKey, clearIntent,
+  bookingNames, reminders, tripHref, heading, button, empty, attachments,
+  showDialog, closeDialog, formEnd, setBusy, formError, toast, loadView,
+});
+const featureActions = {
+  ...members.actions, ...invitations.actions, ...historyUI.actions, ...attachments.actions,
+};
+
 const homeUI = globalThis.createYeomoaHome({
   state, content, dialog, currentRoute, reload:loadView, canWrite, tripHref, tripTools, resourceMessage,
-  isTokyo, placeArt, placeCategories, bookingNames, bookingRow, empty, button,
+  isTokyo, placeArt, placeCategories, bookingNames, bookingRow: reservations.bookingRow, empty, button,
 });
 
 const placeList = globalThis.createYeomoaPlaces({
@@ -643,238 +673,6 @@ async function savePlace(form,operation) {
   }
 }
 
-const reservationPath = () => `/api/trips/${state.trip.id}/reservations/${state.reservation.id}`;
-const fileUrl = (file, download=false) => reservationPath() + '/attachments/' + file.id + '/content' + (download ? '?download=1' : '');
-const fileSize = bytes => `${new Intl.NumberFormat('ko-KR').format(bytes)}바이트`;
-const reservationBadges = item => `<div class="reservation-badges"><span class="pill">${reservationTypes[item.type]}</span><span class="pill green">${bookingNames[item.bookingStatus]}</span><span class="pill">${paymentNames[item.paymentStatus]}</span><span class="pill" data-file-count>파일 ${item.fileCount}개</span></div>`;
-
-function renderReservations() {
-  const item=state.reservation;
-  const readOnly=canWrite() ? '' : '<p class="notice">열람 권한이에요. 예약과 자료를 볼 수 있으며 추가·수정·삭제는 할 수 없어요.</p>';
-  if (!item) {
-    content.innerHTML=heading('YOUR RESERVATIONS','예약도 한곳에.','예약 상태와 결제 상태를 따로 확인하세요.',canWrite() ? button('add-reservation',icon('plus')+'예약 추가') : '')+readOnly+deadlineSettings()+
-      (state.reservations.length ? `<section class="panel focus reservation-rows" aria-label="예약 목록">${state.reservations.map(bookingRow).join('')}</section>` : empty('아직 예약이 없어요.','이름과 종류만 정하고, 예약 자료를 함께 모아 보세요.'));
-    return;
-  }
-  const extras=[['예약처',item.provider],['예약번호',item.confirmationNumber],['시작 · 현지 시각',item.startLocal ? `${item.startLocal.replace('T',' ')} (${item.startZone})` : null],['종료 · 현지 시각',item.endLocal ? `${item.endLocal.replace('T',' ')} (${item.endZone})` : null],['취소 기한 · 현지 시각',item.cancelByLocal ? `${item.cancelByLocal.replace('T',' ')} (${item.cancelByZone})` : null],['금액 · 원 통화',item.amount!==null ? `${item.amount} ${item.currency}` : null]].filter(([,value]) => value);
-  content.innerHTML=`<a class="text-link" href="${tripHref('bookings')}">← 예약 목록</a>`+heading('RESERVATION DETAILS',item.title,'예약과 결제 상태는 파일 업로드로 바뀌지 않아요.',canWrite() ? button('edit-reservation','예약 수정','secondary') : '')+readOnly+
-    `<section class="panel reservation-info">${reservationBadges(item)}${extras.length ? `<dl class="reservation-facts">${extras.map(([label,value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>` : '<p class="hint">예약처·현지 시각·금액은 필요할 때 수정에서 추가하세요.</p>'}</section>
-    <section class="panel attachment-panel"><div class="section-heading"><div><span class="section-kicker">KEEP IT TOGETHER</span><h2>첨부자료 <span id="file-count">${state.attachments.length} / 10개</span></h2></div></div><p class="hint" id="file-help">JPEG·PNG·WebP·PDF · 파일당 최대 20MB(20,000,000바이트) · 예약당 최대 10개. HEIC/HEIF는 지원 형식으로 변환해 주세요.</p>
-    ${canWrite() ? '<label class="upload-picker">여러 파일 선택<input id="file-picker" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf" multiple aria-describedby="file-help"></label><p class="hint">한 번에 하나씩 전송해요. 전송 100% 후 서버 저장까지 기다려 주세요. 취소 시 결과가 불확실하면 같은 파일로 다시 확인하세요.</p>' : ''}
-    <p id="file-error" class="form-error" role="alert"></p><ul id="upload-queue" class="upload-queue" aria-label="파일 전송 대기열"></ul><div id="attachment-list"></div><p class="hint">인증된 온라인 자료예요. 다운로드는 앱의 오프라인 저장 기능이 아니에요. 미리보기는 브라우저 지원에 따라 달라질 수 있어요.</p></section>`;
-  renderAttachments(); renderQueue(); void runQueue();
-}
-
-function renderAttachments() {
-  const container=document.querySelector('#attachment-list');
-  if (!container) return;
-  document.querySelector('#file-count').textContent=`${state.attachments.length} / 10개`;
-  document.querySelectorAll('[data-file-count]').forEach(element => {element.textContent=`파일 ${state.attachments.length}개`;});
-  container.innerHTML=state.attachments.length ? `<ul class="attachment-list">${state.attachments.map(file => `<li><div class="file-description"><strong>${esc(file.name)}</strong><small>${file.mime==='application/pdf' ? 'PDF' : file.mime.split('/')[1].toUpperCase()} · ${fileSize(file.size)} · ${esc(new Date(file.createdAt).toLocaleString('ko-KR'))}</small></div><div class="file-actions"><button type="button" class="secondary" data-action="preview-file" data-id="${file.id}">미리보기</button><a class="secondary" href="${fileUrl(file,true)}" download>다운로드</a>${canWrite() ? `<button type="button" class="text-link danger" data-action="delete-file" data-id="${file.id}">삭제</button>` : ''}</div></li>`).join('')}</ul>` : '<div class="empty"><h3>이 예약에 저장된 자료가 없어요.</h3><p>예약 확인서와 항공권을 여기서 관리하세요.</p></div>';
-}
-
-function showReservationForm(editing=false) {
-  const item=editing ? state.reservation : {};
-  const select=(name,values,value) => `<select name="${name}">${Object.entries(values).map(([key,label]) => `<option value="${key}" ${key===value ? 'selected' : ''}>${label}</option>`).join('')}</select>`;
-  const field=(label,name,type='text',max=100) => `<label>${label}<input name="${name}" type="${type}" ${type==='text' ? `maxlength="${max}"` : ''} value="${esc(item[name])}" ${name==='amount' ? 'inputmode="decimal"' : ''}></label>`;
-  const cutoff = reminders.hasCancellations() || Object.hasOwn(item,'cancelByLocal')
-    ? `<details class="extra-options cancel-options" ${item.cancelByLocal?'open':''}>
-        <summary>취소 기한 <span>선택 · 마감 알림</span></summary>
-        <div class="extra-fields">
-          ${field('취소 기한 · 현지 날짜와 시각','cancelByLocal','datetime-local')}
-          ${field('기준 시간대 · 예: Asia/Seoul','cancelByZone')}
-          <p class="hint">예약처가 안내한 날짜와 시간대를 입력하세요. 자동으로 취소되지 않아요. 기한을 지우려면 두 칸을 모두 비워 주세요.</p>
-        </div>
-      </details>` : '';
-  showDialog(editing ? '예약 정보 수정' : '예약을 모아 보세요.',`<p>이름과 종류만 입력하면 돼요. 나머지는 선택이에요.</p><form id="reservation-form" data-trip-id="${state.trip.id}" data-reservation-id="${item.id || ''}" data-version="${item.version || ''}"><div class="form-fields"><label>예약 이름<input name="title" required maxlength="100" value="${esc(item.title)}"></label><label>예약 종류${select('type',reservationTypes,item.type || 'flight')}</label>${cutoff}<details class="extra-options"><summary>추가 옵션 <span>상태·예약처·일시·금액</span></summary><div class="extra-fields"><label>예약 상태${select('bookingStatus',bookingNames,item.bookingStatus || 'pending')}</label><label>결제 상태${select('paymentStatus',paymentNames,item.paymentStatus || 'unpaid')}</label>${field('예약처 · 선택','provider')}${field('예약번호 · 선택','confirmationNumber')}${field('시작 · 현지 날짜와 시각','startLocal','datetime-local')}${field('시작 IANA 타임존 · 예: Asia/Seoul','startZone')}${field('종료 · 현지 날짜와 시각','endLocal','datetime-local')}${field('종료 IANA 타임존 · 예: America/Los_Angeles','endZone')}${field('금액 · 원 통화의 십진수','amount','text',60)}${field('통화 · 대문자 3자, 예: KRW','currency','text',3)}<p class="hint">현지 시각과 타임존, 금액과 통화는 각각 함께 입력하세요. 자동 환산·결제·예약 연동은 없어요.</p></div></details></div>${formEnd(editing ? '수정 저장' : '예약 만들기')}</form>`);
-}
-
-async function saveReservation(form) {
-  if (form.dataset.conflict==='true') { form.querySelector('.form-error').textContent='최신 내용을 확인하고 저장 기준을 직접 선택해 주세요.'; return; }
-  const identity=identityId, tripId=form.dataset.tripId, id=form.dataset.reservationId;
-  const path=`/api/trips/${tripId}/reservations`+(id ? '/'+id : '');
-  const body=Object.fromEntries(['title','type','bookingStatus','paymentStatus','provider','confirmationNumber','startLocal','startZone','endLocal','endZone','amount','currency'].map(key => [key,form.elements[key].value || null]));
-  if (form.elements.cancelByLocal) {
-    body.cancelByLocal=form.elements.cancelByLocal.value || null;
-    body.cancelByZone=form.elements.cancelByZone.value.trim() || null;
-    if (!!body.cancelByLocal !== !!body.cancelByZone) {
-      form.querySelector('.cancel-options').open=true;
-      form.querySelector('.form-error').textContent='취소 기한과 기준 시간대를 함께 입력해 주세요.';
-      (body.cancelByLocal ? form.elements.cancelByZone : form.elements.cancelByLocal).focus();
-      return;
-    }
-  }
-  if (id) body.version=Number(form.dataset.version);
-  const method=id ? 'PUT' : 'POST';
-  const context='reservation:'+tripId+':'+(id || 'new');
-  const key=intentKey(context,path,method,body);
-  setBusy(form,true);
-  try {
-    const data=await api(path,{method,body,key});
-    if (identity!==identityId || !form.isConnected) return;
-    intents.delete(context); setBusy(form,false); closeDialog(); toast('예약을 저장했어요.');
-    if (!id) location.hash=`trip/${tripId}/bookings/${data.reservation.id}`;
-    else await loadView();
-  } catch (error) { if (identity===identityId && form.isConnected) { setBusy(form,false); formError(form,error); } }
-}
-
-function queueContext() {
-  const route=currentRoute();
-  return state.user && route.reservationId ? `${state.user.id}:${route.tripId}:${route.reservationId}` : null;
-}
-function queue() {
-  const context=queueContext();
-  if (!context) return [];
-  if (!uploadQueues.has(context)) {
-    let entries=[];
-    try {
-      entries=JSON.parse(sessionStorage.getItem('yeomoa-upload:'+context) || '[]').filter(entry => entry && typeof entry.key==='string' && /^[A-Za-z0-9_-]{16,100}$/.test(entry.key) && typeof entry.name==='string' && typeof entry.type==='string' && Number.isSafeInteger(entry.size) && entry.size>0 && entry.size<=20_000_000).map(entry => ({...entry,status:'uncertain',message:'이전 전송 결과를 확인해 주세요. 같은 파일을 선택하면 같은 키로 재시도해요.',file:null,progress:0}));
-    } catch {}
-    uploadQueues.set(context,entries);
-  }
-  return uploadQueues.get(context);
-}
-function rememberQueue(context=queueContext()) {
-  if (!context) return;
-  // Per-tab intent metadata only, never file bytes. The server checks the digest on retry.
-  const entries=(uploadQueues.get(context) || []).filter(entry => !['done','invalid','cancelled'].includes(entry.status)).map(({key,name,size,type,lastModified}) => ({key,name,size,type,lastModified}));
-  try {
-    if (entries.length) sessionStorage.setItem('yeomoa-upload:'+context,JSON.stringify(entries));
-    else sessionStorage.removeItem('yeomoa-upload:'+context);
-  } catch {}
-}
-function reconcileQueue() {
-  for (const entry of queue()) {
-    const saved=state.attachments.find(file => file.intentKey===entry.key);
-    if (saved) { entry.status='done'; entry.message='저장 완료 · 서버에서 확인했어요.'; entry.fileId=saved.id; }
-  }
-  rememberQueue();
-}
-function renderQueue() {
-  const container=document.querySelector('#upload-queue');
-  if (!container) return;
-  const focused=container.contains(document.activeElement) ? {...document.activeElement.dataset} : null;
-  container.innerHTML=queue().map(entry => `<li><div class="file-description"><strong>${esc(entry.name)}</strong><small>${fileSize(entry.size)} · ${esc(entry.message)}</small>${['uploading','saving'].includes(entry.status) ? `<progress max="100" value="${entry.progress}" aria-label="${esc(entry.name)} 전송 ${entry.progress}%"></progress>` : ''}</div><div class="file-actions">${['queued','uploading','saving'].includes(entry.status) ? `<button type="button" class="secondary" data-action="cancel-upload" data-key="${entry.key}">전송 취소</button>` : canWrite() && ['failed','uncertain','cancelled'].includes(entry.status) ? `<button type="button" class="secondary" data-action="retry-upload" data-key="${entry.key}">${entry.file ? '다시 시도' : '같은 파일 선택'}</button>` : ''}</div></li>`).join('');
-  if (focused) Array.from(container.querySelectorAll('button')).find(element => element.dataset.key===focused.key)?.focus({preventScroll:true});
-}
-function browserFileError(file) {
-  if (!file.name.trim() || file.name.length>180 || /[\u0000-\u001f\u007f-\u009f/\\]/u.test(file.name)) return '파일 이름은 경로·제어 문자 없이 1~180자로 사용해 주세요.';
-  if (file.size===0) return '빈 파일은 올릴 수 없어요.';
-  if (file.size>20_000_000) return '파일당 최대 20MB(20,000,000바이트)예요.';
-  const formats={'image/jpeg':['jpg','jpeg'],'image/png':['png'],'image/webp':['webp'],'application/pdf':['pdf']};
-  if (!formats[file.type]?.includes(file.name.split('.').at(-1).toLowerCase())) return 'JPEG·PNG·WebP·PDF만 지원해요. HEIC/HEIF는 지원 형식으로 변환해 주세요.';
-  return null;
-}
-function selectFiles(files) {
-  const entries=queue();
-  for (const file of files) {
-    const existing=entries.find(entry => ['uncertain','failed','cancelled'].includes(entry.status) && entry.name===file.name && entry.size===file.size && entry.type===file.type && entry.lastModified===file.lastModified);
-    const entry=existing || {key:crypto.randomUUID(),name:file.name,size:file.size,type:file.type,lastModified:file.lastModified};
-    let error=browserFileError(file);
-    const pending=entries.filter(row => ['queued','uploading','saving'].includes(row.status) && row!==entry).length;
-    if (!error && !existing && state.attachments.length+pending>=10) error='예약당 최대 10개예요. 저장된 자료를 삭제한 뒤 다시 선택하세요.';
-    Object.assign(entry,{file,progress:0,status:error ? 'invalid' : 'queued',message:error || '전송 대기 중'});
-    if (!existing) entries.push(entry);
-  }
-  rememberQueue(); renderQueue(); void runQueue();
-}
-function stopUpload() {
-  if (!activeUpload) return;
-  const {entry,xhr,context}=activeUpload;
-  entry.status='uncertain'; entry.message='전송 취소 · 저장 결과 확인이 필요해요. 같은 키로 다시 시도하세요.';
-  activeUpload=null; rememberQueue(context); xhr.abort();
-}
-async function refreshFiles(context) {
-  const route=currentRoute(), identity=identityId, view=loadId;
-  const path=`/api/trips/${route.tripId}/reservations/${route.reservationId}/attachments`;
-  const data=await api(path);
-  if (context!==queueContext() || identity!==identityId || view!==loadId || !state.reservation) return;
-  state.attachments=data.attachments;
-  state.reservation.fileCount=data.attachments.length;
-  reconcileQueue(); renderAttachments(); renderQueue();
-}
-async function runQueue() {
-  if (activeUpload || !state.reservation || !canWrite()) return;
-  const context=queueContext(), identity=identityId, view=loadId;
-  const entry=queue().find(row => row.status==='queued' && row.file);
-  if (!entry) return;
-  const path=reservationPath()+'/attachments';
-  const xhr=new XMLHttpRequest();
-  const transfer={xhr,entry,context}; activeUpload=transfer;
-  const current=() => identity===identityId && queueContext()===context && view===loadId;
-  entry.status='uploading'; entry.message='전송 중 · 0%'; entry.progress=0; rememberQueue(context); renderQueue();
-  await new Promise(resolve => {
-    xhr.open('POST',path); xhr.timeout=65_000;
-    xhr.setRequestHeader('Content-Type',entry.type); xhr.setRequestHeader('X-File-Name',encodeURIComponent(entry.name));
-    xhr.setRequestHeader('X-CSRF-Token',state.csrf); xhr.setRequestHeader('Idempotency-Key',entry.key);
-    xhr.upload.onprogress=event => {
-      if (!current() || activeUpload!==transfer) return;
-      entry.progress=event.lengthComputable ? Math.min(100,Math.round(event.loaded/event.total*100)) : 0;
-      entry.message=`전송 중 · ${entry.progress}%`; renderQueue();
-    };
-    xhr.upload.onload=() => { if (current() && activeUpload===transfer) { entry.status='saving'; entry.progress=100; entry.message='전송 100% · 서버 저장 처리 중'; renderQueue(); } };
-    xhr.onload=() => {
-      if (!current() || activeUpload!==transfer) { resolve(); return; }
-      let data;
-      try { data=JSON.parse(xhr.responseText); } catch {}
-      if (xhr.status>=200 && xhr.status<300 && data?.attachment) { entry.status='done'; entry.message='서버 저장 완료'; entry.fileId=data.attachment.id; }
-      else if (!data) { entry.status='uncertain'; entry.message='응답을 확인하지 못했어요. 같은 키로 다시 시도해 주세요.'; }
-      else {
-        entry.status='failed'; entry.message=data.error?.message || '업로드에 실패했어요.';
-        handlePermissionDenial(path,data.error?.code);
-        if (data.error?.code==='AUTH_EXPIRED') { expired({code:'AUTH_EXPIRED'}); resolve(); return; }
-      }
-      rememberQueue(context); renderQueue(); resolve();
-    };
-    const uncertain=() => { if (current() && activeUpload===transfer) { entry.status='uncertain'; entry.message='취소·시간 초과 또는 연결 실패 · 저장 결과가 불확실해요. 같은 키로 다시 확인해 주세요.'; rememberQueue(context); renderQueue(); } resolve(); };
-    xhr.onerror=uncertain; xhr.ontimeout=uncertain; xhr.onabort=uncertain;
-    try { xhr.send(entry.file); } catch { uncertain(); }
-  });
-  if (activeUpload===transfer) activeUpload=null;
-  if (!current()) return;
-  try { await refreshFiles(context); }
-  catch (error) { if (current() && !expired(error)) document.querySelector('#file-error').textContent=error.message; }
-  if (current()) void runQueue();
-}
-
-async function previewFile(id) {
-  const context=queueContext(), identity=identityId;
-  try {
-    const data=await api(reservationPath()+'/attachments/'+id);
-    if (context!==queueContext() || identity!==identityId) return;
-    const file=data.attachment;
-    showDialog(file.name,`<p>브라우저의 이미지·PDF 보기 기능을 사용해요. 내용이 보이지 않거나 열기에 실패하면 다운로드해 확인해 주세요.</p><p class="preview-status" role="status">미리보기를 여는 중이에요. 문서가 실제로 표시되는지 확인해 주세요.</p>${file.mime==='application/pdf' ? `<iframe class="file-preview" title="${esc(file.name)} PDF 미리보기" src="${fileUrl(file)}"></iframe>` : `<img class="file-preview" alt="${esc(file.name)} 미리보기" src="${fileUrl(file)}">`}<div class="dialog-actions"><a class="secondary" href="${fileUrl(file,true)}" download>다운로드</a>${button('close','닫기','secondary')}</div>`);
-    const preview=dialog.querySelector('.file-preview');
-    preview.addEventListener('error',() => { if (preview.isConnected) { dialog.querySelector('.preview-status').textContent='미리보기를 열지 못했어요. 다운로드해 확인해 주세요.'; preview.hidden=true; } });
-    preview.addEventListener('load',() => { if (preview.isConnected) dialog.querySelector('.preview-status').textContent=file.mime==='application/pdf' ? '문서가 표시되지 않으면 다운로드를 이용하세요. 브라우저의 PDF 지원에 따라 표시가 달라져요.' : '이미지 미리보기를 열었어요.'; });
-  } catch (error) { if (context===queueContext() && !expired(error)) toast(error.message); }
-}
-function deleteFile(id) {
-  const file=state.attachments.find(row => row.id===id);
-  if (!file) return;
-  showDialog('첨부자료를 삭제할까요?',`<p>${esc(file.name)}의 저장된 원본이 삭제돼요. 다른 동행자도 다시 열 수 없어요.</p><form id="file-delete-form" data-trip-id="${state.trip.id}" data-reservation-id="${state.reservation.id}" data-file-id="${id}" data-version="${file.version}">${formEnd('삭제 확정')}</form>`);
-}
-async function confirmFileDelete(form) {
-  if (!canWrite() || state.trip.id!==form.dataset.tripId || state.reservation?.id!==form.dataset.reservationId) return;
-  if (form.dataset.conflict==='true') { form.querySelector('.form-error').textContent='최신 자료 정보를 확인하고 삭제 기준을 선택해 주세요.'; return; }
-  const context=queueContext(), identity=identityId;
-  const path=`/api/trips/${form.dataset.tripId}/reservations/${form.dataset.reservationId}/attachments/${form.dataset.fileId}`;
-  const body={version:Number(form.dataset.version)};
-  const key=intentKey('delete-file:'+form.dataset.fileId,path,'DELETE',body);
-  setBusy(form,true);
-  try {
-    await api(path,{method:'DELETE',body,key});
-    if (context!==queueContext() || identity!==identityId || !form.isConnected) return;
-    uploadQueues.set(context,queue().filter(entry => entry.fileId!==form.dataset.fileId)); rememberQueue(context);
-    setBusy(form,false); closeDialog(); toast('첨부자료를 삭제했어요.'); await refreshFiles(context);
-  } catch (error) { if (identity===identityId && form.isConnected) { setBusy(form,false); formError(form,error); } }
-}
-
-function renderInvite() {
-  content.innerHTML = heading('TRAVEL TOGETHER', '동행 초대를 받았어요.', '참여하면 여행의 공동 정보를 볼 수 있어요. 링크는 24시간 동안 한 번 사용할 수 있어요.') +
-    `<section class="panel auth-panel"><h2>여행에 참여할까요?</h2><p class="hint">${esc(state.user.displayName)} 계정으로 참여해요. 초대를 만든 관리자가 정한 편집자 또는 열람자 권한이 적용돼요.</p><form id="accept-form"><p class="form-error" role="alert"></p><div class="dialog-actions"><a class="secondary" href="#trips">나중에</a><button class="primary" type="submit">초대 수락하고 참여</button></div></form></section>`;
-}
-
 const resourcePaths={tasks:'/tasks',members:'/members',reservations:'/reservations',places:'/places',itinerary:'/itinerary'};
 async function loadResource(name,view=loadId,identity=identityId) {
   const tripId=state.trip?.id;
@@ -907,8 +705,10 @@ async function loadResource(name,view=loadId,identity=identityId) {
 }
 async function loadView(focus=false) {
   homeUI.reset();
-  discardHistory();
-  closeMap();stopUpload();
+  historyUI.discard();
+  closeMap();
+  attachments.stopUpload();
+
   const id=++loadId, identity=identityId, route=currentRoute();
   Object.assign(state,{trip:null,tasks:[],members:[],reservations:[],reservation:null,attachments:[],places:[],itinerary:null,resources:{},completion:{done:0,total:0,percent:0}});
   placeList.reset(route.tripId);
@@ -918,7 +718,7 @@ async function loadView(focus=false) {
   content.setAttribute('aria-busy','true');
   const current=()=>id===loadId&&identity===identityId;
   try {
-    if(route.screen==='invite')renderInvite();
+    if(route.screen==='invite')invitations.renderInvite();
     else if(!route.tripId){const data=await api('/api/trips');if(!current())return;state.trips=data.trips;renderTrips();}
     else {
       const path=`/api/trips/${route.tripId}`;
@@ -942,12 +742,8 @@ async function loadView(focus=false) {
         itineraryUI.renderSchedule();if(requested)requestAnimationFrame(()=>{if(current())document.getElementById('plan-'+requested.id)?.focus();});
       } else if(route.screen==='schedule')content.innerHTML=empty('이 서버는 일정 저장을 지원하지 않아요.','일정 기능을 지원하는 Spring 버전에서 사용할 수 있어요.');
       else if(route.screen==='bookings') {
-        if(route.reservationId) {
-          const base=path+'/reservations/'+route.reservationId;
-          const [detail,files]=await Promise.all([api(base),api(base+'/attachments')]);
-          if(!current())return;state.reservation=detail.reservation;state.attachments=files.attachments;reconcileQueue();
-        } else {const data=await api(path+'/reservations');if(!current())return;state.reservations=data.reservations;}
-        renderReservations();
+        await reservations.load(path, route, current);
+
       } else if(route.screen==='map'&&state.placesEnabled) {
         const data=await api(path+'/places');if(!current())return;state.places=data.places;
         if(state.itineraryEnabled&&state.mapsEnabled){
@@ -976,35 +772,6 @@ async function loadView(focus=false) {
   } finally {if(current())content.removeAttribute('aria-busy');}
 }
 
-function showDialog(title, html) {
-  discardHistory();
-  if (!dialog.open) opener = document.activeElement;
-  document.querySelector('#dialog-content').innerHTML = `<h2 id="dialog-title">${esc(title)}</h2>${html}`;
-  if(!dialog.open)dialog.showModal();
-}
-function closeDialog() {
-  if (dialog.querySelector('[data-busy="true"]')) return;
-  discardHistory();
-  dialog.close();
-}
-dialog.addEventListener('cancel', event => { if (dialog.querySelector('[data-busy="true"]')) event.preventDefault(); });
-dialog.addEventListener('close', () => {
-  discardHistory();
-  const refreshTransfer=memberDialog?.transfer?.pending && memberDialog.identity===identityId &&
-    memberDialog.transfer.view===loadId && memberDialog.tripId===currentRoute().tripId;
-  invitationDialog=null;
-  memberDialog=null;
-  clearTimeout(invitationExpiryTimer);
-  const refreshExit=exitDialog?.uncertain && exitDialog.identity===identityId &&
-    exitDialog.view===loadId && exitDialog.trip===currentRoute().tripId;
-  exitDialog=null;
-  if (refreshTransfer || refreshExit) void loadView(true);
-  if (opener?.isConnected) opener.focus();
-  else content.focus({preventScroll:true});
-  document.querySelector('#dialog-content').replaceChildren();
-});
-
-const formEnd = (submitLabel, extra='') => `<p class="form-error" role="alert"></p><div class="conflict-box" hidden></div><div class="dialog-actions">${extra}${button('close','취소','secondary')}<button class="primary" type="submit">${submitLabel}</button></div>`;
 function showTripForm(editing = false) {
   const trip = editing ? state.trip : null;
   showDialog(editing ? '여행 정보 수정' : '다음 여행을 시작해요.', `<p>이름과 목적지만 정하면 돼요. 날짜는 나중에 넣어도 괜찮아요.</p><form id="trip-form" data-trip-id="${trip?.id || ''}" data-version="${trip?.version || ''}"><div class="form-fields"><label>여행 이름<input name="name" required maxlength="60" value="${esc(trip?.name)}" autocomplete="off"></label><label>국가·도시<input name="destination" required maxlength="60" value="${esc(trip?.destination)}" autocomplete="off"></label><label class="check-label"><input type="checkbox" name="undecided" ${!trip?.startDate ? 'checked' : ''}>날짜는 아직 미정이에요</label><div class="date-fields" ${!trip?.startDate ? 'hidden' : ''}><label>시작일<input type="date" name="startDate" value="${trip?.startDate || ''}" ${!trip?.startDate ? 'disabled' : 'required'}></label><label>종료일<input type="date" name="endDate" value="${trip?.endDate || ''}" ${!trip?.startDate ? 'disabled' : 'required'}></label></div></div>${formEnd(editing ? '수정 저장' : '여행 만들기')}</form>`);
@@ -1058,501 +825,32 @@ async function saveTemplate(form,body) {
   }
 }
 
-function showPeople(selfVersion) {
-  showDialog('함께 준비하는 동행', `<p>공동 항목은 편집자가 함께 수정해요. 나만 보기 항목은 작성자만 볼 수 있어요.</p><ul class="member-list">${state.members.map(member => `<li><span>${esc(member.displayName)}${member.id === state.user.id ? ' · 나' : ''}</span><strong>${roleNames[member.role]}</strong></li>`).join('')}</ul>${state.trip.role === 'admin' ? `<form id="invite-form" data-trip-id="${state.trip.id}"><label>초대 권한<select name="role"><option value="editor">편집자 · 여행과 준비 수정</option><option value="viewer">열람자 · 공동 정보 보기</option></select></label><p class="hint">24시간 유효한 1회용 링크를 만들어요. 링크는 동행자에게 직접 전달해 주세요. 같은 서버 주소에 접속해야 해요.</p><p class="form-error" role="alert"></p><div id="invite-result" hidden></div><div class="dialog-actions"><button class="primary" type="submit">초대 링크 만들기</button></div></form>` : '<p class="hint">초대 링크는 관리자만 만들 수 있어요.</p>'}<div class="dialog-actions">${button('close','닫기','secondary')}</div>`);
-  if(state.trip.role==='admin' && state.memberRolesEnabled) {
-    dialog.querySelector('.member-list').outerHTML=`<section class="member-roles" aria-labelledby="member-roles-title"><div class="invitation-heading"><h3 id="member-roles-title">동행 권한</h3>${button('refresh-member-roles','권한 새로고침','secondary')}</div><p class="hint">편집자는 여행·준비·예약·파일·장소·일정을 수정해요. 열람자는 허용된 정보를 볼 수 있어요. 나만 보기와 담당 지정은 그대로 유지돼요. 아래 권한 변경은 편집자와 열람자에게만 적용돼요.</p><p class="member-role-status" role="status" aria-live="polite"></p><div class="member-role-list"></div></section>`;
-    memberDialog={root:dialog.querySelector('.member-roles'),tripId:state.trip.id,identity:identityId,sequence:0,rows:[],ready:false,busy:false};
-    void loadMemberRoles(memberDialog);
-  }
-  if(state.trip.role==='admin' && state.invitationManagementEnabled) {
-    const form=dialog.querySelector('#invite-form');
-    form.insertAdjacentHTML('afterend',`<section class="pending-invitations" aria-labelledby="pending-invitations-title"><div class="invitation-heading"><h3 id="pending-invitations-title">사용 가능한 초대</h3>${button('refresh-invitations','새로고침','secondary')}</div><p class="hint">초대 번호로 구분해요. 이전 링크는 다시 표시하지 않아요.</p><p class="invitation-status" role="status" aria-live="polite"></p><div class="invitation-list"></div></section>`);
-    invitationDialog={form,tripId:state.trip.id,identity:identityId,sequence:0,rows:[],listReady:false};
-    void loadInvitations(invitationDialog);
-  }
-  if (state.memberExitEnabled && state.trip.role!=='admin' && Number.isSafeInteger(selfVersion)) {
-    dialog.querySelector('.member-list').insertAdjacentHTML('afterend',
-      `<button type="button" class="exit-link" data-action="leave-trip" data-version="${selfVersion}">여행 나가기</button>`);
-  }
-  if(state.historyEnabled || state.adminTransferEnabled || state.memberExitEnabled) {
-    const panel=document.createElement('section');
-    panel.id='people-panel';
-    panel.append(...document.querySelector('#dialog-content').childNodes);
-    document.querySelector('#dialog-content').append(panel);
-    if(state.historyEnabled)panel.insertAdjacentHTML('beforeend',`<div class="people-history">${button('open-history',icon('schedule')+'변경 이력','secondary')}</div>`);
-  }
-}
-
-// Keep the connected people form intact: invitation tokens cannot be fetched again.
-function discardHistory() {
-  historyDialog?.controller?.abort();
-  historyDialog=null;
-}
-function currentHistory(context) {
-  return context && historyDialog===context && context.root.isConnected && dialog.open &&
-    context.identity===identityId && context.view===loadId && state.historyEnabled &&
-    context.tripId===state.trip?.id && context.role===state.trip.role && currentRoute().tripId===context.tripId;
-}
-function openHistory(direct=false) {
-  const people=direct?null:document.querySelector('#people-panel');
-  if(!state.historyEnabled || !state.trip || historyDialog)return;
-  if (direct) {
-    if (!state.changeAlerts || dialog.open) return;
-    opener=document.activeElement;
-  } else {
-    if (!people || !dialog.open || people.hidden) return;
-    if(people.querySelector('[aria-busy="true"], [data-busy="true"]')) {
-      toast('동행 요청이 끝나면 변경 이력을 열어 주세요.');return;
-    }
-    people.querySelector('h2').id='people-dialog-title';
-    people.hidden=true;people.inert=true;
-  }
-  const scroll=dialog.scrollTop;
-  const root=document.createElement('section');
-  root.className='history-view';
-  root.innerHTML=`<h2 id="dialog-title" tabindex="-1">${direct?'변경 알림':'변경 이력'}</h2>
-    <div class="history-heading"><span>${state.changeAlerts?'예약·일정·동행':'예약과 일정'} · 내 기기 시간</span>${button('refresh-history','새로고침','text-link')}</div>
-    <div class="read-summary" hidden></div>
-    <p class="history-note">항목 이름과 동행 이름은 현재 정보예요.</p><div class="history-results"></div>
-    <div class="dialog-actions">${direct?button('close','닫기','secondary'):button('back-people','동행으로 돌아가기','secondary')}</div>`;
-  const host=document.querySelector('#dialog-content');
-  if(direct) {host.replaceChildren(root);dialog.showModal();}
-  else host.append(root);
-  const context={root,people,scroll,tripId:state.trip.id,role:state.trip.role,identity:identityId,view:loadId,events:[],cursor:null,busy:false,error:null};
-  historyDialog=context;
-  dialog.scrollTop=0;root.querySelector('h2').focus({preventScroll:true});
-  void loadHistory(context);
-}
-
-async function markChangesRead(context) {
-  if (!currentHistory(context) || context.busy || !context.unread || !context.events.length) return;
-  const throughId=context.events[0].id;
-  context.readKey??=crypto.randomUUID();
-  context.busy=true;
-  const control=context.root.querySelector('[data-action="mark-read"]');
-  control.disabled=true;
-  control.textContent='저장 중…';
-  context.root.querySelector('[data-action="refresh-history"]').disabled=true;
-  try {
-    await api(`/api/trips/${context.tripId}/history/read`,{method:'PUT',key:context.readKey,body:{throughId}});
-    if (!currentHistory(context))return;
-    context.busy=false;
-    await loadHistory(context,false,true);
-    if (currentHistory(context)) toast('확인한 시점까지 읽음으로 표시했어요.');
-  } catch(error) {
-    if (!currentHistory(context) || expired(error)) return;
-    if (error.status===403 || error.status===404) {historyAccessLost();return;}
-    context.busy=false;
-    control.disabled=false;
-    control.textContent='다시 읽음 처리';
-    context.root.querySelector('[data-action="refresh-history"]').disabled=false;
-    context.root.querySelector('.read-summary strong').textContent='저장 결과를 확인하지 못했어요.';
-    control.focus();
-  }
-}
-function backToPeople() {
-  const context=historyDialog;
-  if(!currentHistory(context))return;
-  discardHistory();context.root.remove();
-  context.people.hidden=false;context.people.inert=false;
-  context.people.querySelector('h2').id='dialog-title';
-  context.people.querySelector('[data-action="open-history"]').focus({preventScroll:true});
-  dialog.scrollTop=context.scroll;
-}
-function renderHistory(context,focusAction) {
-  if(!currentHistory(context))return;
-  const {events,busy,error}=context;
-  context.root.querySelector('[data-action="refresh-history"]').disabled=busy;
-  const summary=context.root.querySelector('.read-summary');
-  summary.hidden=!state.changeAlerts || !events.length;
-  if (!summary.hidden) {
-    summary.innerHTML=context.unread
-      ?`<strong>읽지 않은 변경 ${Number(context.unread)}건</strong>${button('mark-read','모두 읽음','secondary')}`
-      :'<strong>새 변경을 모두 확인했어요</strong>';
-    const mark=summary.querySelector('button');
-    if (mark) mark.disabled=busy;
-  }
-  const results=context.root.querySelector('.history-results');
-  results.setAttribute('aria-busy',String(busy));
-  results.innerHTML=`${events.length?`<ol class="history-list" aria-label="최근 변경부터">${events.map(historyRow).join('')}</ol>`:''}<div class="history-status" role="status" aria-live="polite">${busy?(events.length?'이전 변경을 불러오는 중이에요.':'변경 이력을 불러오는 중이에요.'):error?esc(error):!events.length?'아직 기록된 변경이 없어요.':''}</div>${!busy&&error?button(context.invalidCursor?'refresh-history':'retry-history',context.invalidCursor?'처음부터 다시 불러오기':'다시 시도','secondary'):!busy&&context.cursor?button('older-history','이전 변경 더 보기','secondary'):''}`;
-  if(focusAction) {
-    const target=context.root.querySelector(`[data-action="${focusAction}"]`) || context.root.querySelector('#dialog-title');
-    (target.disabled?context.root.querySelector('#dialog-title'):target).focus({preventScroll:true});
-  }
-}
 function historyAccessLost() {
   void clearOfflineData();
   discardTripView();
 }
 function discardTripView() {
   const trip=state.trip?.id;
-  discardHistory();stopUpload();closeMap();
+  historyUI.discard();
+  attachments.reset(trip);
+  closeMap();
   placeList.reset();
   if(dialog.open)dialog.close();
   document.querySelector('#dialog-content').replaceChildren();
-  memberDialog=null;invitationDialog=null;exitDialog=null;clearTimeout(invitationExpiryTimer);
+  members.reset();
+  invitations.reset();
   loadId++;permissionSequence++;
   Object.assign(state,{trip:null,trips:state.trips.filter(row=>row.id!==trip),tasks:[],members:[],reservations:[],reservation:null,attachments:[],places:[],itinerary:null,resources:{},completion:{done:0,total:0,percent:0}});
-  pendingMemberRoles.clear();pendingInvitationRevocations.clear();intents.clear();
+  intents.clear();
   for(const key of pendingPlaceWrites.keys())if(key.startsWith(`place:${trip}:`))pendingPlaceWrites.delete(key);
   placeWrites.persist();
   itineraryUI.discard(trip);
-  for(const key of uploadQueues.keys())if(key.startsWith(`${state.user.id}:${trip}:`)) {
-    uploadQueues.delete(key);
-    try{sessionStorage.removeItem('yeomoa-upload:'+key);}catch{}
-  }
+
   renderShell();content.removeAttribute('aria-busy');
   content.innerHTML=empty('이 여행을 열 수 없어요.','현재 동행 권한을 확인할 수 없어요.','<a class="secondary" href="#trips">내 여행으로</a>');
   content.focus({preventScroll:true});
 }
-async function loadHistory(context,older=false,focus=false) {
-  if(!currentHistory(context) || context.busy || older&&!context.cursor)return;
-  context.busy=true;context.error=null;context.invalidCursor=false;context.failedOlder=older;
-  if(!older){context.events=[];context.cursor=null;context.readKey=null;context.unread=0;}
-  context.controller=new AbortController();
-  renderHistory(context,focus?'refresh-history':null);
-  try {
-    const data=await api(`/api/trips/${context.tripId}/history?limit=30${older?'&cursor='+encodeURIComponent(context.cursor):''}`,{signal:context.controller.signal});
-    if(!currentHistory(context))return;
-    if(!Array.isArray(data.events) || !(data.nextCursor===null || typeof data.nextCursor==='string'))throw new Error('변경 이력 응답을 확인하지 못했어요.');
-    if (!older && state.changeAlerts) {
-      context.unread=data.unreadCount;
-      unreadRevision++;
-      applyUnread(data.unreadCount);
-    }
-    const known=new Set(context.events.map(row=>row.id));
-    context.events=[...context.events,...data.events.filter(row=>{if(known.has(row.id))return false;known.add(row.id);return true;})];
-    context.cursor=data.nextCursor;
-  } catch(error) {
-    if(!currentHistory(context))return;
-    if(error.status===401){expired({...error,code:'AUTH_EXPIRED'});return;}
-    if(error.status===403 || error.status===404){historyAccessLost();return;}
-    context.invalidCursor=error.code==='INVALID_HISTORY_PAGE';
-    if(context.invalidCursor){context.events=[];context.cursor=null;}
-    context.error=context.invalidCursor?'이전 목록 위치를 확인할 수 없어요. 처음부터 다시 불러와 주세요.':'변경 이력을 불러오지 못했어요. 연결을 확인하고 다시 시도해 주세요.';
-  } finally {
-    if(currentHistory(context)) {
-      context.busy=false;
-      renderHistory(context,focus?(context.error?(context.invalidCursor?'refresh-history':'retry-history'):older?'older-history':'refresh-history'):null);
-    }
-  }
-}
 
-function currentMemberDialog(context) {
-  return context && memberDialog===context && context.root.isConnected && dialog.open && context.identity===identityId && context.tripId===state.trip?.id && currentRoute().tripId===context.tripId;
-}
-function memberReference(row) {
-  return `<strong>${esc(row.displayName)}</strong><small class="invitation-reference">동행 번호 ${esc(row.id)}</small>`;
-}
-function openMemberExit(trigger) {
-  const people=trigger.closest('#people-panel');
-  if (!state.memberExitEnabled || !people || people.hidden || !state.trip || exitDialog) return;
-  if (people.querySelector('[aria-busy="true"],[data-busy="true"]')) {
-    const status=people.querySelector('.member-role-status');
-    if (status) status.textContent='동행 요청이 끝나면 다시 선택해 주세요.';
-    return;
-  }
-  const removing=trigger.dataset.action==='remove-member';
-  const userId=state.user.id;
-  let body;
-  let member;
-  if (removing) {
-    if (!currentMemberDialog(memberDialog) || !memberDialog.ready || state.trip.role!=='admin') return;
-    const admin=memberDialog.rows.find(row=>row.id===userId && row.role==='admin');
-    member=memberDialog.rows.find(row=>row.id===trigger.closest('[data-member-id]')?.dataset.memberId);
-    if (!member || member.id===userId || member.role==='admin' || !Number.isSafeInteger(admin?.version)) return;
-    body={memberId:member.id,version:member.version,adminVersion:admin.version};
-  } else {
-    if (state.trip.role==='admin') return;
-    body={version:Number(trigger.dataset.version)};
-  }
-  if (!Number.isSafeInteger(body.version)) return;
-  const form=document.createElement('form');
-  form.id='member-exit-form';
-  form.className='destructive';
-  const label=removing?'동행에서 제외':'여행 나가기';
-  const subject=removing?esc(member.displayName)+' 님을 동행에서 제외합니다.':'이 여행에서 나갑니다.';
-  const detail=removing?'선택한 동행자는 이 여행을 더 이상 열 수 없어요. 다시 참여하려면 새 초대 링크가 필요해요.':
-    '내 목록에서 여행이 사라지고 예약 파일도 열 수 없어요. 다시 참여하려면 새 초대 링크가 필요해요.';
-  form.innerHTML=`<h2 id="dialog-title" tabindex="-1">${label}</h2>
-    <div class="exit-summary"><strong>${esc(state.trip.name)}</strong>
-    ${removing?`<div>${memberReference(member)}<span>현재 ${roleNames[member.role]}</span></div>`:''}</div>
-    <p>${detail}</p>
-    <p>담당 배정은 해제돼요. 공동 일정과 예약, 경비와 정산 기록은 그대로 남아요.</p>
-    ${removing?'<p class="hint">이미 내려받은 파일이나 오프라인 사본은 원격으로 회수할 수 없어요.</p>':
-      '<p class="hint">목록만 정리하려면 여행 카드에서 보관해 주세요. 나가면 이 브라우저의 오프라인 저장본이 다른 여행까지 모두 지워져요.</p>'}
-    <label class="exit-confirm"><input type="checkbox" name="confirm" required><span>${subject}</span></label>
-    <p class="form-error" role="alert"></p>
-    <div class="dialog-actions">${button('cancel-exit','돌아가기','secondary')}<button class="primary" type="submit" disabled>${label}</button></div>`;
-  exitDialog={form,people,trigger,scroll:dialog.scrollTop,trip:state.trip.id,view:loadId,identity:identityId,
-    removing,body,key:crypto.randomUUID(),uncertain:false};
-  people.querySelector('h2').id='people-dialog-title';
-  people.hidden=true;people.inert=true;
-  people.after(form);
-  dialog.scrollTop=0;
-  form.querySelector('h2').focus({preventScroll:true});
-  form.elements.confirm.addEventListener('change',()=>{
-    form.querySelector('[type=submit]').disabled=!form.elements.confirm.checked;
-  });
-}
-
-function cancelMemberExit() {
-  if (!exitDialog || exitDialog.form.dataset.busy==='true') return;
-  if (exitDialog.uncertain) {dialog.close();return;}
-  const {form,people,trigger,scroll}=exitDialog;
-  exitDialog=null;
-  form.remove();
-  people.hidden=false;people.inert=false;
-  people.querySelector('h2').id='dialog-title';
-  trigger.focus({preventScroll:true});
-  dialog.scrollTop=scroll;
-}
-
-async function saveMemberExit(form) {
-  const context=exitDialog;
-  const current=()=>context && context===exitDialog && context.form===form && form.isConnected && dialog.open &&
-    context.view===loadId && context.identity===identityId && state.trip?.id===context.trip && currentRoute().tripId===context.trip;
-  if (!current() || !form.elements.confirm.checked) return;
-  const {trip,removing,body,key}=context;
-  const message=form.querySelector('.form-error');
-  setBusy(form,true);
-  message.textContent='동행 정보를 확인하고 있어요.';
-  try {
-    await api(`/api/trips/${trip}/${removing?'remove-member':'leave'}`,{method:'POST',body,key});
-    // Acknowledged leave invalidates this session's vault even after Back closed the dialog.
-    if (!removing && context.identity===identityId) void clearOfflineData();
-    if (!current()) return;
-    exitDialog=null;
-    if (removing) {
-      for (const slot of pendingMemberRoles.keys()) if (slot.startsWith(trip+':')) pendingMemberRoles.delete(slot);
-      dialog.close();
-      toast('동행에서 제외했어요.');
-      await loadView(true);
-    } else {
-      discardTripView();
-      tripFilter='all';
-      location.hash='trips';
-      toast('여행에서 나왔어요.');
-    }
-  } catch(error) {
-    if (!current() || expired(error)) return;
-    if (error.code==='NETWORK' || error.status>=500 || error.status===408) {
-      context.uncertain=true;
-      setBusy(form,false);
-      form.elements.confirm.disabled=true;
-      form.querySelector('[type=submit]').textContent='같은 요청 확인';
-      form.querySelector('[data-action=cancel-exit]').textContent='닫고 새로고침';
-      message.textContent='결과를 받지 못했어요. 같은 요청을 다시 확인하거나 권한을 새로고침해 주세요.';
-      return;
-    }
-    exitDialog=null;
-    if (!removing && error.status===404) {historyAccessLost();return;}
-    dialog.close();
-    toast([403,404,409].includes(error.status)?'동행 정보가 변경됐어요. 최신 권한을 확인해 주세요.':error.message);
-    await loadView(true);
-  }
-}
-
-function transferCandidates(context) {
-  return context.rows.filter(row=>row.id!==state.user.id &&
-    ['editor','viewer'].includes(row.role) && Number.isSafeInteger(row.version));
-}
-
-function openTransfer(context) {
-  if (!state.adminTransferEnabled || !currentMemberDialog(context) || !context.ready || context.busy || context.transfer) return;
-  const people=context.root.closest('#people-panel');
-  if (!people || people.hidden) return;
-  if (people.querySelector('[aria-busy="true"],[data-busy="true"]')) {
-    context.root.querySelector('.member-role-status').textContent='동행 요청이 끝나면 관리자 인계를 열어 주세요.';
-    return;
-  }
-  const self=context.rows.find(row=>row.id===state.user.id && row.role==='admin');
-  const candidates=transferCandidates(context);
-  if (!Number.isSafeInteger(self?.version) || !candidates.length) return;
-  const names=new Map();
-  for (const row of candidates) names.set(row.displayName,(names.get(row.displayName)||0)+1);
-  const options=candidates.map(row=>{
-    const duplicate=names.get(row.displayName)>1;
-    return `<option value="${esc(row.id)}">${esc(row.displayName)} · ${roleNames[row.role]}${duplicate?' · '+esc(row.id.slice(0,8)):''}</option>`;
-  }).join('');
-  const form=document.createElement('form');
-  form.id='transfer-form';
-  form.innerHTML=`<h2 id="dialog-title" tabindex="-1">관리자 인계</h2>
-    <p class="transfer-trip">${icon('plane')}<strong>${esc(state.trip.name)}</strong></p>
-    <label>새 관리자<select name="successor" required><option value="">동행자를 선택해 주세요</option>${options}</select></label>
-    <div class="transfer-details">
-      <p>새 관리자가 초대와 권한을 관리해요. 나는 <strong>편집자</strong>로 남아 일정을 수정할 수 있어요.</p>
-      <p>내 미사용 초대 링크는 모두 취소돼요. 인계 후에는 새 관리자만 권한을 돌려줄 수 있어요.</p>
-    </div>
-    <div class="transfer-confirm" hidden><p></p><label><input type="checkbox" required name="confirm"><span></span></label></div>
-    <p class="form-error" role="alert"></p>
-    <div class="dialog-actions">${button('back-transfer','돌아가기','secondary')}<button type="submit" class="primary" disabled>관리자 넘기기</button></div>`;
-  const transfer={form,people,scroll:dialog.scrollTop,self,candidates,view:loadId,pending:null};
-  context.transfer=transfer;
-  people.querySelector('h2').id='people-dialog-title';
-  people.hidden=true;people.inert=true;
-  people.after(form);
-  dialog.scrollTop=0;
-  form.querySelector('h2').focus({preventScroll:true});
-  const select=form.elements.successor,check=form.elements.confirm,box=form.querySelector('.transfer-confirm');
-  const submit=form.querySelector('[type=submit]');
-  select.addEventListener('change',()=>{
-    const row=candidates.find(m=>m.id===select.value);
-    check.checked=false;
-    submit.disabled=true;
-    box.hidden=!row;
-    if (!row) return;
-    const reference=box.querySelector('p');
-    reference.hidden=names.get(row.displayName)===1;
-    reference.textContent='동행 번호 '+row.id;
-    box.querySelector('span').textContent=row.displayName+' 님에게 관리자 권한을 넘길게요.';
-  });
-  check.addEventListener('change',()=>{submit.disabled=!check.checked || !select.value;});
-}
-
-function backFromTransfer(context) {
-  if (!currentMemberDialog(context) || context.busy || !context.transfer) return;
-  const {people,form,scroll,pending}=context.transfer;
-  if (pending) {dialog.close();return;}
-  context.transfer=null;
-  form.remove();
-  people.hidden=false;people.inert=false;
-  people.querySelector('h2').id='dialog-title';
-  people.querySelector('[data-action="open-transfer"]').focus({preventScroll:true});
-  dialog.scrollTop=scroll;
-}
-
-async function saveTransfer(context,form) {
-  if (!currentMemberDialog(context) || context.busy || context.transfer?.form!==form) return;
-  const transfer=context.transfer;
-  const current=()=>currentMemberDialog(context) && context.transfer===transfer && transfer.view===loadId;
-  if (!current()) return;
-  const next=transfer.candidates.find(m=>m.id===form.elements.successor.value);
-  if (!next || !form.elements.confirm.checked) return;
-  transfer.pending ??= {key:crypto.randomUUID(),method:'POST',body:{
-    successorId:next.id,adminVersion:transfer.self.version,successorVersion:next.version
-  }};
-  context.busy=true;
-  setBusy(form,true);
-  const message=form.querySelector('.form-error');
-  message.textContent='관리자 인계를 확인하고 있어요.';
-  try {
-    await api(`/api/trips/${context.tripId}/admin-transfer`,transfer.pending);
-    if (!current()) return;
-    context.transfer=null;
-    dialog.close();
-    toast('인계를 처리했어요. 동행에서 현재 권한을 확인해 주세요.');
-    await loadView(true);
-  } catch (error) {
-    if (!current() || expired(error)) return;
-    context.busy=false;
-    setBusy(form,false);
-    if (error.code==='NETWORK' || error.status>=500 || error.status===408) {
-      form.elements.successor.disabled=true;
-      form.elements.confirm.disabled=true;
-      form.querySelector('[type=submit]').textContent='같은 요청 다시 확인';
-      form.querySelector('[data-action="back-transfer"]').textContent='닫고 새로고침';
-      message.textContent='인계 결과를 확인하지 못했어요. 같은 요청으로 다시 확인하거나 창을 닫아 권한을 새로고침해 주세요.';
-    } else {
-      context.transfer=null;
-      dialog.close();
-      toast(error.status===409?'권한이나 초대 상태가 바뀌었어요. 동행을 다시 열어 확인해 주세요.':error.message);
-      await loadView(true);
-    }
-  }
-}
-
-function renderMemberRoles(context) {
-  const list=context.root.querySelector('.member-role-list');
-  list.innerHTML=`<ul class="member-role-rows">${context.rows.map(row=>`<li data-member-id="${esc(row.id)}"><div>${memberReference(row)}<span>현재 ${roleNames[row.role]}${row.id===state.user.id?' · 나':''}</span></div>${row.id!==state.user.id && row.role!=='admin'?`<div class="member-role-edit"><label>새 권한<select aria-label="${esc(row.displayName)} 새 권한"><option value="editor" ${row.role==='viewer'?'selected':''}>편집자</option><option value="viewer" ${row.role==='editor'?'selected':''}>열람자</option></select></label>${button('choose-member-role','변경 확인','secondary')}</div><div class="member-role-confirm" hidden></div>`:''}</li>`).join('')}</ul>`;
-  if(!context.rows.some(row=>row.role!=='admin'&&row.id!==state.user.id))list.insertAdjacentHTML('beforeend','<p class="hint">권한을 변경할 동행이 없어요. 편집자나 열람자를 초대해 주세요.</p>');
-  if (state.memberExitEnabled) {
-    for (const edit of list.querySelectorAll('.member-role-edit')) {
-      edit.insertAdjacentHTML('afterend',button('remove-member','동행에서 제외','exit-link'));
-    }
-  }
-  if (state.adminTransferEnabled && transferCandidates(context).length) {
-    list.insertAdjacentHTML('beforeend',`<div class="transfer-entry"><div><strong>관리자 인계</strong><p>편집자로 남아 함께 준비할 수 있어요.</p></div>${button('open-transfer','인계하기','secondary')}</div>`);
-  }
-  for(const row of context.rows) {
-    const pending=pendingMemberRoles.get(`${context.tripId}:${row.id}`);
-    if(pending)showMemberConfirmation(context,row,pending);
-  }
-}
-async function loadMemberRoles(context,message='') {
-  if(!currentMemberDialog(context) || context.busy)return;
-  const sequence=++context.sequence;
-  context.ready=false;
-  context.root.setAttribute('aria-busy','true');
-  context.root.querySelectorAll('button,select').forEach(control=>control.disabled=true);
-  const status=context.root.querySelector('.member-role-status');
-  status.textContent='현재 동행 권한을 불러오는 중이에요.';
-  clearInvitationShare(dialog.querySelector('#invite-form'));
-  try {
-    const [data,trip]=await Promise.all([api(`/api/trips/${context.tripId}/members`),api(`/api/trips/${context.tripId}`)]);
-    if(!currentMemberDialog(context) || sequence!==context.sequence)return;
-    if(trip.trip.role!=='admin') {await refreshTripPermissions();return;}
-    context.rows=data.members;state.members=data.members;context.ready=true;
-    renderMemberRoles(context);
-    status.textContent=message || '현재 권한이에요. 변경할 동행과 권한을 선택해 주세요.';
-  } catch(error) {
-    if(!currentMemberDialog(context) || sequence!==context.sequence || expired(error))return;
-    context.root.querySelector('.member-role-list').replaceChildren();
-    status.textContent=error.message+' 권한 새로고침으로 다시 확인해 주세요.';
-  } finally {
-    if(currentMemberDialog(context) && sequence===context.sequence) {
-      context.root.setAttribute('aria-busy','false');
-      context.root.querySelector('[data-action="refresh-member-roles"]').disabled=false;
-    }
-  }
-}
-function showMemberConfirmation(context,row,pending) {
-  const item=context.root.querySelector(`[data-member-id="${row.id}"]`);
-  if(!item?.querySelector('.member-role-confirm'))return;
-  const confirm=item.querySelector('.member-role-confirm');
-  const role=pending?.role || item.querySelector('select').value;
-  if(!pending && role===row.role) {context.root.querySelector('.member-role-status').textContent='현재 권한과 다른 권한을 선택해 주세요.';return;}
-  item.querySelector('.member-role-edit').hidden=true;
-  confirm.hidden=false;confirm.dataset.role=role;
-  confirm.innerHTML=`${memberReference(row)}<p>${roleNames[pending?.oldRole || row.role]} → <strong>${roleNames[role]}</strong> 변경을 저장할까요?</p><p class="hint">${role==='viewer'?'다음 요청부터 수정할 수 없고 허용된 정보는 계속 볼 수 있어요.':'공동 정보를 수정할 수 있어요. 관리자 권한은 주어지지 않아요.'}</p>${pending?'<p class="notice">이전 요청의 결과를 확인하지 못했어요. 같은 요청으로 결과를 확인한 뒤 현재 권한을 다시 불러와요.</p>':''}<p class="form-error" role="alert"></p><div class="dialog-actions">${button('save-member-role',pending?'같은 요청 결과 확인':'권한 변경 저장')}${button('cancel-member-role','돌아가기','secondary')}</div>`;
-  clearInvitationShare(dialog.querySelector('#invite-form'));
-  if(!pending)confirm.querySelector('button').focus();
-}
-async function saveMemberRole(context,row) {
-  if(!currentMemberDialog(context) || !context.ready || context.busy)return;
-  const item=context.root.querySelector(`[data-member-id="${row.id}"]`),slot=`${context.tripId}:${row.id}`;
-  let pending=pendingMemberRoles.get(slot);
-  if(!pending) {
-    pending={role:item.querySelector('.member-role-confirm').dataset.role,version:row.version,oldRole:row.role,key:crypto.randomUUID()};
-    pendingMemberRoles.set(slot,pending);
-  }
-  context.busy=true;context.sequence++;
-  setBusy(context.root,true);
-  context.root.querySelector('.member-role-status').textContent='권한 변경 결과를 확인하는 중이에요.';
-  try {
-    await api(`/api/trips/${context.tripId}/members/${row.id}`,{method:'PUT',body:{role:pending.role,version:pending.version},key:pending.key});
-    if(!currentMemberDialog(context))return;
-    pendingMemberRoles.delete(slot);
-    context.busy=false;setBusy(context.root,false);
-    await loadMemberRoles(context,'저장 요청을 처리했어요. 다시 조회한 현재 권한을 확인해 주세요.');
-  } catch(error) {
-    if(!currentMemberDialog(context) || expired(error))return;
-    context.busy=false;setBusy(context.root,false);
-    if(error.code==='NETWORK' || error.status>=500) {
-      showMemberConfirmation(context,row,pending);
-      item.querySelector('.form-error').textContent=error.message;
-    } else {
-      pendingMemberRoles.delete(slot);
-      await loadMemberRoles(context,error.status===409?'다른 변경이 먼저 저장되었어요. 현재 권한을 확인한 뒤 변경을 다시 선택해 주세요.':error.message);
-    }
-  } finally {
-    if(currentMemberDialog(context)) {
-      context.busy=false;
-      context.root.querySelector('[data-action="refresh-member-roles"]').focus();
-    }
-  }
-}
 function handlePermissionDenial(path,code) {
   if (code!=='READ_ONLY' && code!=='ADMIN_ONLY') return;
   const tripId=state.trip?.id;
@@ -1565,7 +863,7 @@ function handlePermissionDenial(path,code) {
 function applyTripRole(role) {
   if(state.trip.role===role)return;
   state.trip={...state.trip,role};
-  if(role==='viewer' && ['uploading','saving'].includes(activeUpload?.entry.status))stopUpload();
+  if (role === 'viewer') attachments.pauseWrites();
   state.members=state.members.map(member=>{
     const current={...member,...(member.id===state.user?.id?{role}:{})};
     if(role!=='admin')delete current.version;
@@ -1574,22 +872,12 @@ function applyTripRole(role) {
   renderShell();
   const route=currentRoute();
   if(['home','prep'].includes(route.screen))renderTrip();
-  else if(route.screen==='bookings') {
-    if (!canWrite() && route.reservationId) {
-      for (const entry of queue()) {
-        if (entry.status==='queued') {
-          entry.status='failed';
-          entry.message='권한 변경으로 전송을 멈췄어요. 편집 권한을 받으면 다시 시도해 주세요.';
-        }
-      }
-      rememberQueue();
-    }
-    renderReservations();
-  }
+  else if (route.screen === 'bookings') reservations.render();
+
   else if(route.screen==='map' && state.placesEnabled)renderPlaces();
   else if(route.screen==='schedule' && state.itinerary)itineraryUI.renderSchedule();
   if(dialog.open) {
-    if(memberDialog || invitationDialog || historyDialog || exitDialog) {discardHistory();dialog.close();toast('현재 권한을 새로 확인했어요.');}
+    if (members.active || invitations.active || historyUI.active) {historyUI.discard();dialog.close();toast('현재 권한을 새로 확인했어요.');}
     else {
       dialog.querySelectorAll('form').forEach(syncRoleForm);
       const error=dialog.querySelector('.form-error');
@@ -1600,13 +888,13 @@ function applyTripRole(role) {
 
 async function refreshTripPermissions() {
   // A newer history count supersedes this count, never the trip access decision.
-  const revision=unreadRevision;
+  const revision=historyUI.revision;
   const tripId=state.trip?.id,identity=identityId,view=loadId,sequence=++permissionSequence;
   if(!tripId)return;
   try {
     const data=await api(`/api/trips/${tripId}`);
     if(identity!==identityId || view!==loadId || sequence!==permissionSequence || state.trip?.id!==tripId || currentRoute().tripId!==tripId)return;
-    if (revision===unreadRevision) applyUnread(data.trip.unreadCount,true);
+    if (revision===historyUI.revision) applyUnread(data.trip.unreadCount,true);
     applyTripRole(data.trip.role);
     setReminders(data.reminders);
   } catch(error) {
@@ -1625,137 +913,6 @@ window.addEventListener('focus',async ()=>{
 });
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){homeUI.tick();void recheckPrivateTemplate();}});
 window.addEventListener('pageshow',event=>{if(event.persisted)void recheckPrivateTemplate();});
-
-function currentInvitationDialog(context) {
-  return context && invitationDialog===context && dialog.open && context.form.isConnected && context.identity===identityId && context.tripId===state.trip?.id && currentRoute().tripId===context.tripId;
-}
-function clearInvitationShare(form,invitationId) {
-  const result=form?.querySelector('#invite-result');
-  if(invitationId && result?.dataset.invitationId!==invitationId)return;
-  clearTimeout(invitationExpiryTimer);
-  if(result){result.replaceChildren();result.hidden=true;delete result.dataset.invitationId;}
-}
-function syncInvitationSubmit(context) {
-  context.form.querySelector('button[type="submit"]').disabled=!context.listReady || context.form.dataset.busy==='true';
-}
-function invitationDescription(row) {
-  return `<span class="invitation-reference">초대 번호 ${esc(row.id)}</span><span>${roleNames[row.role]} · <time datetime="${new Date(row.expiresAt).toISOString()}">${esc(new Date(row.expiresAt).toLocaleString('ko-KR'))}</time>까지</span>`;
-}
-function renderInvitations(context) {
-  if(!currentInvitationDialog(context))return;
-  const list=dialog.querySelector('.invitation-list');
-  list.innerHTML=context.rows.length?`<ul>${context.rows.map(row=>`<li data-invitation-id="${esc(row.id)}"><div class="invitation-details">${invitationDescription(row)}</div>${button('revoke-invitation','초대 취소','secondary danger')}<div class="invitation-confirm" hidden></div></li>`).join('')}</ul>`:'<p class="hint">사용 가능한 초대가 없어요.</p>';
-  for(const row of context.rows) {
-    const item=list.querySelector(`[data-invitation-id="${row.id}"]`);
-    const pending=pendingInvitationRevocations.get(row.id);
-    if(pending?.dismissed)item.querySelector('[data-action="revoke-invitation"]').textContent='취소 결과 확인';
-    else if(pending)showInvitationConfirmation(context,item,row,true);
-  }
-}
-async function loadInvitations(context,message='') {
-  if(!currentInvitationDialog(context))return;
-  const sequence=++context.sequence;
-  const section=dialog.querySelector('.pending-invitations'),status=section.querySelector('.invitation-status');
-  context.listReady=false;
-  syncInvitationSubmit(context);
-  clearInvitationShare(context.form);
-  section.setAttribute('aria-busy','true');
-  section.querySelectorAll('button').forEach(button=>button.disabled=true);
-  status.textContent='초대 목록을 불러오는 중이에요.';
-  try {
-    const data=await api(`/api/trips/${context.tripId}/invitations`);
-    if(!currentInvitationDialog(context) || context.sequence!==sequence)return;
-    context.rows=data.invitations;
-    for(const [id,pending] of pendingInvitationRevocations)if(pending.tripId===context.tripId && !context.rows.some(row=>row.id===id))pendingInvitationRevocations.delete(id);
-    renderInvitations(context);
-    context.listReady=true;
-    status.textContent=message || '최신 목록이에요. 사용·만료된 초대는 표시하지 않아요.';
-  } catch(error) {
-    if(!currentInvitationDialog(context) || context.sequence!==sequence)return;
-    if(expired(error))return;
-    context.rows=[];
-    section.querySelector('.invitation-list').replaceChildren();
-    status.textContent=error.message+' 새로고침으로 목록을 확인한 뒤 초대를 만들 수 있어요.';
-  } finally {
-    if(currentInvitationDialog(context) && context.sequence===sequence) {
-      syncInvitationSubmit(context);
-      section.setAttribute('aria-busy','false');
-      section.querySelector('[data-action="refresh-invitations"]').disabled=false;
-    }
-  }
-}
-function showInvitationConfirmation(context,item,row,retrying=false) {
-  clearInvitationShare(context.form,row.id);
-  const confirmation=item.querySelector('.invitation-confirm');
-  confirmation.hidden=false;
-  confirmation.innerHTML=`<p>${retrying?'취소 결과를 확인하지 못했어요. 같은 요청으로 다시 확인해 주세요.':'이 초대를 취소할까요? 이미 전달한 링크도 즉시 사용할 수 없게 돼요. 기존 참여자는 유지돼요.'}</p><div class="invitation-details">${invitationDescription(row)}</div><p class="form-error" role="alert"></p><div class="dialog-actions">${button('confirm-revoke-invitation',retrying?'같은 요청 재시도':'초대 취소 확정','secondary danger')}${button('dismiss-revoke-invitation','돌아가기','secondary')}</div>`;
-  item.querySelector('[data-action="revoke-invitation"]').hidden=true;
-  if(!retrying)confirmation.querySelector('button').focus();
-}
-async function revokeInvitation(context,item,row) {
-  if(!currentInvitationDialog(context))return;
-  const path=`/api/trips/${context.tripId}/invitations/${row.id}`;
-  let pending=pendingInvitationRevocations.get(row.id);
-  if(!pending){pending={tripId:context.tripId,version:row.version,key:crypto.randomUUID()};pendingInvitationRevocations.set(row.id,pending);}
-  const section=dialog.querySelector('.pending-invitations');
-  clearInvitationShare(context.form,row.id);
-  setBusy(section,true);setBusy(context.form,true);
-  try {
-    await api(path,{method:'DELETE',body:{version:pending.version},key:pending.key});
-    if(!currentInvitationDialog(context))return;
-    pendingInvitationRevocations.delete(row.id);
-    context.rows=context.rows.filter(value=>value.id!==row.id);
-    renderInvitations(context);
-    section.querySelector('.invitation-status').textContent='초대를 취소했어요. 전달한 링크도 사용할 수 없어요.';
-    toast('초대를 취소했어요.');
-  } catch(error) {
-    if(!currentInvitationDialog(context))return;
-    if(expired(error))return;
-    if(error.code==='NETWORK' || error.status>=500) {
-      showInvitationConfirmation(context,item,row,true);
-      item.querySelector('.form-error').textContent=error.message;
-      return;
-    }
-    pendingInvitationRevocations.delete(row.id);
-    await loadInvitations(context,error.status===409?'초대가 변경되었거나 사용·만료되었어요. 최신 목록을 확인해 주세요.':error.message);
-  } finally {
-    if(currentInvitationDialog(context)) {
-      setBusy(section,false);setBusy(context.form,false);
-      syncInvitationSubmit(context);
-      section.querySelector('[data-action="refresh-invitations"]').focus();
-    }
-  }
-}
-
-function syncRoleForm(form) {
-  if(form.id==='template-form')return syncTemplateSubmit(form);
-  if(!form.dataset.tripId || form.dataset.tripId!==state.trip?.id || !['trip-form','task-form','reservation-form','place-form','itinerary-form','file-delete-form'].includes(form.id))return;
-  form.querySelectorAll('button[type="submit"]').forEach(control=>{
-    if(!canWrite()) {control.dataset.roleBlocked='true';control.disabled=true;}
-    else if(control.dataset.roleBlocked==='true') {delete control.dataset.roleBlocked;control.disabled=form.dataset.busy==='true';}
-  });
-}
-function setBusy(form, busy) {
-  form.dataset.busy = String(busy);
-  form.setAttribute('aria-busy', String(busy));
-  form.querySelectorAll('button,input,select,textarea').forEach(element => {
-    if (busy) { element.dataset.wasDisabled = String(element.disabled); element.disabled = true; }
-    else element.disabled = element.dataset.wasDisabled === 'true';
-  });
-  form.querySelector('button[type="submit"]')?.classList.toggle('saving', busy);
-  syncRoleForm(form);
-}
-
-function formError(form, error) {
-  form.querySelector('.form-error').textContent = error.message;
-  expired(error);
-  if (error.code === 'VERSION_CONFLICT') {
-    form.dataset.conflict = 'true';
-    const box = form.querySelector('.conflict-box');
-    box.hidden = false;
-    box.innerHTML = `<p>입력은 유지했어요. 최신 내용을 확인한 뒤 내 입력을 다시 저장할지 선택해 주세요.</p>${button('latest','최신 저장 내용 확인','secondary')}`;
-  }
-}
 
 function tripBody(form) {
   return {name:form.elements.name.value, destination:form.elements.destination.value,
@@ -1792,10 +949,32 @@ async function saveDomainForm(form, operation) {
   }
 }
 
+function conflictPath(form) {
+  const {tripId, placeId, taskId, reservationId, fileId} = form.dataset;
+  const trip = `/api/trips/${tripId}`;
+  if (form.id === 'place-form') return `${trip}/places/${placeId}`;
+  if (form.id === 'task-form') return `${trip}/tasks/${taskId}`;
+  if (!reservationId) return trip;
+  const booking = `${trip}/reservations/${reservationId}`;
+  return fileId ? `${booking}/attachments/${fileId}` : booking;
+}
+
+function conflictDetails(data, item) {
+  if (data.place) return `${esc(placeCategories[item.category])}<br>주소: ${esc(item.address || '미입력')}<br>Google Place ID: ${esc(item.googlePlaceId || '연결 없음')}`;
+  if (data.reservation) return reservations.conflictDetails(item);
+  if (data.attachment) return `${esc(item.mime)} · ${attachments.fileSize(item.size)}`;
+  if (data.task) {
+    const assignee = state.members.find(member => member.id === item.assigneeId);
+    const scope = item.scope === 'private' ? '나만 보기' : '공동';
+    return `${statusNames[item.status]} · ${item.dueDate || '기한 없음'} · ${scope}<br>담당: ${esc(assignee?.displayName || '지정 안 함')}`;
+  }
+  return `${esc(item.destination)}<br>${esc(dateRange(item))}`;
+}
+
 async function latest(form) {
-  if(form.id==='itinerary-form')return itineraryUI.latestPlan(form);
+  if (form.id === 'itinerary-form') return itineraryUI.latestPlan(form);
   const identity = identityId;
-  const path = `/api/trips/${form.dataset.tripId}` + (form.id === 'place-form' ? '/places/'+form.dataset.placeId : form.id === 'task-form' ? '/tasks/' + form.dataset.taskId : form.dataset.reservationId ? '/reservations/'+form.dataset.reservationId+(form.dataset.fileId ? '/attachments/'+form.dataset.fileId : '') : '');
+  const path = conflictPath(form);
   setBusy(form, true);
   try {
     const data = await api(path);
@@ -1803,7 +982,7 @@ async function latest(form) {
     const item = data.place || data.task || data.trip || data.reservation || data.attachment;
     form.dataset.latestVersion = item.version;
     const box = form.querySelector('.conflict-box');
-    const details=data.place ? `${esc(placeCategories[item.category])}<br>주소: ${esc(item.address || '미입력')}<br>Google Place ID: ${esc(item.googlePlaceId||'연결 없음')}` : data.reservation ? Object.entries(item).filter(([key]) => ['type','bookingStatus','paymentStatus','provider','confirmationNumber','startLocal','startZone','endLocal','endZone','cancelByLocal','cancelByZone','amount','currency'].includes(key)).map(([key,value]) => `${esc(({type:'종류',bookingStatus:'예약 상태',paymentStatus:'결제 상태',provider:'예약처',confirmationNumber:'예약번호',startLocal:'시작 현지 시각',startZone:'시작 타임존',endLocal:'종료 현지 시각',endZone:'종료 타임존',cancelByLocal:'취소 기한',cancelByZone:'취소 기준 시간대',amount:'금액',currency:'통화'})[key])}: ${esc(({type:reservationTypes,bookingStatus:bookingNames,paymentStatus:paymentNames})[key]?.[value] || value || '미입력')}`).join('<br>') : data.attachment ? `${esc(item.mime)} · ${fileSize(item.size)}` : data.task ? `${statusNames[item.status]} · ${item.dueDate || '기한 없음'} · ${item.scope === 'private' ? '나만 보기' : '공동'}<br>담당: ${esc(state.members.find(member => member.id === item.assigneeId)?.displayName || '지정 안 함')}` : `${esc(item.destination)}<br>${esc(dateRange(item))}`;
+    const details = conflictDetails(data, item);
     box.innerHTML = `<h3>최신 저장 내용 · 버전 ${item.version}</h3><p>${esc(item.title || item.name)}<br>${details}</p><p>입력 칸은 바꾸지 않았어요. 최신 내용을 참고해 직접 수정한 뒤 저장하세요. 삭제를 원하면 최신 내용을 확인하고 삭제를 다시 선택하세요.</p>${button('adopt-version','이 버전 기준으로 내 입력 저장 준비','secondary')}`;
     form.querySelector('.form-error').textContent = '';
   } catch (error) { if (identity === identityId && form.isConnected) formError(form, error); }
@@ -1853,64 +1032,6 @@ async function submitAuth(form) {
   }
 }
 
-async function submitInvite(form) {
-  const identity = identityId;
-  const accepting = form.id === 'accept-form';
-  const management=!accepting && dialog.querySelector('.pending-invitations');
-  if(management && (!currentInvitationDialog(invitationDialog) || !invitationDialog.listReady))return;
-  const path = accepting ? '/api/invitations/accept' : `/api/trips/${form.dataset.tripId}/invitations`;
-  const body = accepting ? {token:currentRoute().token} : {role:form.elements.role.value};
-  const context = accepting ? 'accept:' + body.token : 'invite:' + form.dataset.tripId;
-  const key = intentKey(context, path, 'POST', body);
-  if(!accepting) {
-    clearInvitationShare(form);
-    form.querySelector('.form-error').textContent='';
-  }
-  if(management)setBusy(management,true);
-  setBusy(form, true);
-  try {
-    const data = await api(path, {method:'POST', body, key});
-    if (identity !== identityId || !form.isConnected || !accepting && (!dialog.open || currentRoute().tripId!==form.dataset.tripId)) return;
-    intents.delete(context);
-    if (accepting) {
-      location.hash = `trip/${data.tripId}/home`;
-      toast('여행에 참여했어요.');
-    } else {
-      const result = form.querySelector('#invite-result');
-      result.hidden = false;
-      result.innerHTML = `<label>초대 링크<input name="inviteLink" readonly value="${esc(location.origin + '/#invite/' + data.invitation.token)}"></label><p class="hint">${roleNames[data.invitation.role]} · ${esc(new Date(data.invitation.expiresAt).toLocaleString('ko-KR'))}까지 · 1회 사용</p>${button('copy-invite','링크 복사','secondary')}`;
-      if(data.invitation.id) {
-        result.dataset.invitationId=data.invitation.id;
-        result.insertAdjacentHTML('afterbegin',`<p class="invitation-reference">초대 번호 ${esc(data.invitation.id)}</p>`);
-        const current=invitationDialog;
-        if(currentInvitationDialog(current)) {
-          current.rows=[...current.rows.filter(row=>row.id!==data.invitation.id),{id:data.invitation.id,role:data.invitation.role,expiresAt:data.invitation.expiresAt,version:data.invitation.version}];
-          renderInvitations(current);
-          dialog.querySelector('.invitation-status').textContent='새 초대를 만들었어요. 초대 번호를 확인하고 링크를 직접 전달해 주세요.';
-        }
-      }
-      invitationExpiryTimer=setTimeout(()=>clearInvitationShare(form),Math.max(0,data.invitation.expiresAt-Date.now()));
-      form.querySelector('button[type="submit"]').textContent = '새 초대 링크 만들기';
-      result.querySelector('input').focus();
-    }
-  } catch (error) {
-    if (identity === identityId && form.isConnected) {
-      if(!accepting && error.code==='INVITE_INACTIVE') {
-        intents.delete(context);
-        if(currentInvitationDialog(invitationDialog))await loadInvitations(invitationDialog);
-      }
-      formError(form, error);
-    }
-  }
-  finally {
-    if(form.isConnected)setBusy(form,false);
-    if(management?.isConnected && currentInvitationDialog(invitationDialog)) {
-      setBusy(management,false);
-      syncInvitationSubmit(invitationDialog);
-    }
-  }
-}
-
 function toast(message) {
   const element = document.querySelector('#toast');
   element.textContent = message;
@@ -1923,22 +1044,23 @@ document.addEventListener('submit', event => {
   const form = event.target;
   event.preventDefault();
   if (form.dataset.busy === 'true') return;
-  if (form.id==='member-exit-form') return void saveMemberExit(form);
-  if (form.id==='transfer-form') return void saveTransfer(memberDialog,form);
+  if (form.id==='member-exit-form') return void members.saveMemberExit(form);
+  if (form.id==='transfer-form') return void members.saveTransfer(form);
+
   if (form.dataset.account) return void saveAccount(form);
   if (form.dataset.tripManage) return void saveTripManagement(form);
   if (['trip-form','task-form'].includes(form.id)) void saveDomainForm(form, event.submitter?.value);
-  if (form.id==='reservation-form') void saveReservation(form);
+  if (form.id==='reservation-form') void reservations.saveReservation(form);
   if (form.id==='place-form') void savePlace(form,event.submitter?.value);
   if(form.id==='itinerary-form')void itineraryUI.savePlan(form,event.submitter?.value);
-  if (form.id==='file-delete-form') void confirmFileDelete(form);
+  if (form.id==='file-delete-form') void attachments.confirmFileDelete(form);
   if (form.id === 'auth-form') void submitAuth(form);
-  if (['invite-form','accept-form'].includes(form.id)) void submitInvite(form);
+  if (['invite-form','accept-form'].includes(form.id)) void invitations.submitInvite(form);
 });
 document.addEventListener('change', event => {
   if (reminders.change(event.target)) return;
   if (itineraryUI.change(event.target)) return;
-  if (event.target.id==='file-picker') { selectFiles(Array.from(event.target.files)); event.target.value=''; return; }
+  if (event.target.id==='file-picker') { attachments.selectFiles(Array.from(event.target.files)); event.target.value=''; return; }
   if (event.target.name !== 'undecided') return;
   const fields = event.target.form.querySelector('.date-fields');
   fields.hidden = event.target.checked;
@@ -1970,49 +1092,9 @@ document.addEventListener('click', async event => {
     if (action==='trip-manage' || action==='trip-option') tripManager(state.trips.find(t=>t.id===target.dataset.id),target.dataset.kind);
     if (action==='refresh-trips') { closeDialog(); void loadView(true); }
   }
-  if(action==='leave-trip' || action==='remove-member')openMemberExit(target);
-  if(action==='cancel-exit')cancelMemberExit();
-  if(action==='open-transfer')openTransfer(memberDialog);
-  if(action==='back-transfer')backFromTransfer(memberDialog);
-  if(action==='open-history')openHistory();
-  if(action==='alerts')openHistory(true);
-  if(action==='mark-read')void markChangesRead(historyDialog);
-  if(action==='back-people')backToPeople();
-  if(['refresh-history','older-history','retry-history'].includes(action))void loadHistory(historyDialog,action==='older-history'||action==='retry-history'&&historyDialog?.failedOlder,true);
-  if(action==='refresh-member-roles')void loadMemberRoles(memberDialog);
-  if(['choose-member-role','save-member-role','cancel-member-role'].includes(action)) {
-    const context=memberDialog,item=target.closest('[data-member-id]');
-    if(!currentMemberDialog(context) || !context.ready || context.busy || !item)return;
-    const row=context.rows.find(value=>value.id===item.dataset.memberId);
-    if(!row)return;
-    if(action==='choose-member-role')showMemberConfirmation(context,row,pendingMemberRoles.get(`${context.tripId}:${row.id}`));
-    if(action==='save-member-role')void saveMemberRole(context,row);
-    if(action==='cancel-member-role') {
-      item.querySelector('.member-role-confirm').hidden=true;
-      item.querySelector('.member-role-edit').hidden=false;
-      item.querySelector('[data-action="choose-member-role"]').focus();
-    }
-  }
-  if(action==='refresh-invitations')void loadInvitations(invitationDialog);
-  if(['revoke-invitation','confirm-revoke-invitation','dismiss-revoke-invitation'].includes(action)) {
-    const context=invitationDialog,item=target.closest('[data-invitation-id]');
-    if(!currentInvitationDialog(context) || !item)return;
-    const row=context.rows.find(row=>row.id===item.dataset.invitationId);
-    if(!row)return;
-    const pending=pendingInvitationRevocations.get(row.id);
-    if(action==='revoke-invitation') {
-      showInvitationConfirmation(context,item,row,!!pending);
-      if(pending)item.querySelector('.invitation-confirm button').focus();
-    }
-    if(action==='confirm-revoke-invitation')void revokeInvitation(context,item,row);
-    if(action==='dismiss-revoke-invitation') {
-      item.querySelector('.invitation-confirm').hidden=true;
-      const back=item.querySelector('[data-action="revoke-invitation"]');
-      if(pending){pending.dismissed=true;back.textContent='취소 결과 확인';}
-      back.hidden=false;back.focus();
-    }
-    return;
-  }
+  if (Object.hasOwn(featureActions, action)) return featureActions[action](target, form);
+
+
   if (action === 'close') closeDialog();
   if (action === 'retry') void loadView(true);
   if (action === 'auth-switch') { authMode = authMode === 'login' ? 'register' : 'login'; authNotice = ''; renderAuth(); content.querySelector('input')?.focus(); }
@@ -2026,55 +1108,20 @@ document.addEventListener('click', async event => {
     if (task) showTaskForm(task.id, task.status === 'done' ? 'todo' : 'done');
   }
   if (action === 'account' && state.user) accountMenu();
-  if (action === 'people' && state.trip) {
-    const identity=identityId,view=loadId,trip=state.trip.id;
-    const returnFocus=dialog.open?opener:target;
-    target.disabled=true;
-    try {
-      const data=await api(`/api/trips/${trip}/members`);
-      if(identity===identityId && view===loadId && state.trip?.id===trip) {
-        const me=data.members.find(row=>row.id===state.user.id);
-        if(me)applyTripRole(me.role);
-        state.members=data.members;
-        state.resources.members={status:'ready'};
-        showPeople(data.selfVersion);
-        opener=returnFocus;
-      }
-    }
-    catch(error){
-      if(identity!==identityId || view!==loadId || expired(error))return;
-      if(error.status===404 || error.status===403)historyAccessLost();
-      else toast(error.message);
-    }
-    finally{if(target.isConnected)target.disabled=false;}
-  }
+
   if(action==='retry-resource' && Object.hasOwn(resourcePaths,target.dataset.resource)) {
     const view=loadId,identity=identityId;
     await loadResource(target.dataset.resource);
     if(view===loadId&&identity===identityId)content.focus({preventScroll:true});
   }
-  if (action==='add-reservation' && canWrite()) showReservationForm();
-  if (action==='edit-reservation' && canWrite()) showReservationForm(true);
+  if (action==='add-reservation' && canWrite()) reservations.showReservationForm();
+  if (action==='edit-reservation' && canWrite()) reservations.showReservationForm(true);
   if(action==='unlink-google'){const form=target.closest('form');form.elements.googlePlaceId.value='';form.querySelector('[data-google-link]').textContent='저장하면 Google 연결을 해제해요. 이름·주소는 유지돼요.';target.hidden=true;}
   if (action==='add-place' && canWrite())showPlaceForm();
   if (action==='edit-place' && canWrite())showPlaceForm(target.dataset.id);
   if (action==='resume-place')showPlaceForm(target.dataset.id==='new'?undefined:target.dataset.id);
   if (itineraryUI.handles(action)) return itineraryUI.act(action, target, form);
-  if (action==='preview-file') void previewFile(target.dataset.id);
-  if (action==='delete-file' && canWrite()) deleteFile(target.dataset.id);
-  if (action==='cancel-upload') {
-    const entry=queue().find(row => row.key===target.dataset.key);
-    if (entry) {
-      if (activeUpload?.entry===entry) stopUpload();
-      else { entry.status='cancelled'; entry.message='대기 중 취소 · 전송하지 않았어요.'; rememberQueue(); }
-      renderQueue();
-    }
-  }
-  if (action==='retry-upload' && canWrite()) {
-    const entry=queue().find(row => row.key===target.dataset.key);
-    if (entry?.file) { entry.status='queued'; entry.message='같은 키로 다시 확인하는 중'; renderQueue(); void runQueue(); }
-    else document.querySelector('#file-picker')?.click();
-  }
+
   if (action === 'filter') { filter = target.dataset.value; renderTrip(); content.querySelector(`[data-value="${filter}"]`)?.focus(); }
   if (action === 'owners') { showOwners = !showOwners; renderTrip(); content.querySelector('[data-action="owners"]')?.focus(); }
   if (action === 'delete-task') { form.querySelector('.delete-confirm').hidden = false; form.querySelector('[name="operation"]').focus(); }
@@ -2088,13 +1135,7 @@ document.addEventListener('click', async event => {
     form.querySelector('.conflict-box').innerHTML = '<p>최신 버전을 기준으로 준비했어요. 입력을 확인하고 저장 또는 삭제를 직접 선택해 주세요.</p>';
     form.querySelector('input')?.focus();
   }
-  if (action === 'copy-invite') {
-    const input = form.elements.inviteLink;
-    const identity=identityId,trip=state.trip?.id;
-    input.select();
-    try { await navigator.clipboard.writeText(input.value); if(identity===identityId && input.isConnected && dialog.open && state.trip?.id===trip)toast('초대 링크를 복사했어요.'); }
-    catch { if(identity===identityId && input.isConnected && dialog.open && state.trip?.id===trip){toast('링크를 선택했어요. 복사 단축키로 복사해 주세요.');input.focus();} }
-  }
+
   if (action === 'logout') {
     target.disabled = true;
     try {

@@ -22,6 +22,12 @@ final class StaticAssets {
             case "/pending.js" -> "static/pending.js";
             case "/itinerary.js" -> "static/itinerary.js";
             case "/home.js" -> "static/home.js";
+            case "/dialogs.js" -> "static/dialogs.js";
+            case "/history.js" -> "static/history.js";
+            case "/invitations.js" -> "static/invitations.js";
+            case "/members.js" -> "static/members.js";
+            case "/attachments.js" -> "static/attachments.js";
+            case "/reservations.js" -> "static/reservations.js";
             case "/places.js" -> "static/places.js";
             case "/app.js" -> "static/app.js";
             case "/export.html" -> "static/export.html";

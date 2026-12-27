@@ -38,12 +38,40 @@ test('게이트웨이의 요약 모듈과 API 경로', async ({ request }) => {
   expect((await head.body()).length).toBe(0);
   const source = await readFile(new URL('../../public/home.js', import.meta.url));
   expect((await home.body()).equals(source)).toBe(true);
+  const dialogs = await request.get('/dialogs.js');
+  expect(dialogs.status()).toBe(200);
+  expect(await dialogs.text()).toBe(await readFile(new URL('../../public/dialogs.js', import.meta.url), 'utf8'));
   expect((await request.get('/api/session')).status()).toBe(404);
-  for (const file of ['app', 'pending', 'preparation', 'itinerary']) {
+  for (const file of ['app', 'pending', 'preparation', 'itinerary', 'members', 'invitations', 'history', 'reservations', 'attachments']) {
     const script = await request.get('/' + file + '.js');
     expect(script.status()).toBe(200);
     expect(await script.text()).toContain(prefix + '/');
   }
+});
+
+test('동행에서 만든 초대를 변경 이력에서 돌아온 뒤 취소한다', async ({ page, context, baseURL }) => {
+  const post = await register(context, baseURL);
+  const { trip } = await post(prefix + '/trips', {
+    name: '동행 초대', destination: '강릉', startDate: null, endDate: null
+  });
+  await page.goto('/#trip/' + trip.id + '/home');
+  await page.locator('[data-action=people]:visible').first().click();
+  const dialog = page.locator('dialog[open]');
+  const status = dialog.locator('.invitation-status');
+  const share = dialog.locator('#invite-result input');
+  await expect(dialog.locator('.member-role-status')).toContainText('현재 권한');
+  await expect(status).toContainText('최신 목록');
+  await dialog.locator('#invite-form [type=submit]').click();
+  await expect(share).toBeVisible();
+  await dialog.locator('[data-action=open-history]').click();
+  await dialog.locator('[data-action=back-people]').click();
+  await expect(share).toBeVisible();
+  await dialog.locator('[data-action=revoke-invitation]').click();
+  await dialog.locator('[data-action=confirm-revoke-invitation]').click();
+  await expect(status).toContainText('초대를 취소했어요');
+  await expect(share).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
 });
 
 test('인증 후 오늘 일정과 다음 목적지, 예약 이동 및 조회 재시도', async ({ context, baseURL }, info) => {

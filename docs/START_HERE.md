@@ -1,5 +1,17 @@
 # 여모아 개발 시작
 
+## 프론트엔드 수정 위치
+
+`public/app.js`에서 세션과 현재 여행, 권한 변경, 화면 전환을 관리한다. 아래 파일은 `public/index.html`에서 `app.js`보다 먼저 불러온다. 동행·초대·이력·첨부파일 버튼의 처리 함수는 해당 모듈의 `actions`에 등록하고 `app.js`의 `featureActions`에서 연결한다.
+
+- `reservations.js`는 예약 목록·상세·입력과 충돌 시 최신 값 표시를, `attachments.js`는 첨부파일과 업로드 재시도 대기열을 맡는다. 열람자로 변경되면 전송을 멈추고 재시도 키는 보존한다.
+- `members.js`는 동행자와 권한·인계·탈퇴를, `invitations.js`는 초대 링크 생성·참여·취소를 맡는다. `history.js`는 변경 이력과 읽음 상태를 관리한다.
+- `dialogs.js`는 대화상자 열기·닫기, 포커스 복귀, 저장 중 상태와 권한에 따른 입력 제한을 관리한다.
+
+변경 후 `npm run verify`와 [게이트웨이 검사](operations.md#배포-전-게이트웨이-검사)를 실행한다.
+
+## 로컬 기능
+
 로컬 Spring V16의 [내 템플릿](api/first-slice.md#내-템플릿-v16)은 `PersonalTemplates`가 계정별로 관리하고 여행에 추가할 때는 기존 `PreparationService`를 거친다. 화면은 `public/preparation.js`에 있다. `npm run verify`에 `PersonalTemplatesTest`와 `tests/browser/personal-templates.spec.mjs`가 포함된다.
 
 로컬 Spring V15의 [분담과 예산](api/expenses.md)은 `public/expenses.js`와 `ExpenseService`에서 처리한다. `npm run verify`에 PostgreSQL `ExpensesTest`와 데스크톱·모바일 `tests/browser/budget.spec.mjs`가 포함된다.

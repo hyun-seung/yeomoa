@@ -13,7 +13,7 @@ import {createApp} from '../server/index.mjs';
 import {digest} from '../server/security.mjs';
 
 const presentation = await readFile(new URL('../public/presentation.js', import.meta.url), 'utf8');
-const scripts = ['reminders.js', 'preparation.js', 'pending.js', 'itinerary.js', 'places.js', 'home.js', 'app.js'];
+const scripts = ['reminders.js', 'preparation.js', 'pending.js', 'itinerary.js', 'places.js', 'home.js', 'dialogs.js', 'history.js', 'invitations.js', 'members.js', 'attachments.js', 'reservations.js', 'app.js'];
 const sources = await Promise.all(scripts.map(name => readFile(new URL('../public/'+name, import.meta.url), 'utf8')));
 const client = [presentation, ...sources].join('\n');
 
@@ -408,62 +408,81 @@ test('authentication attempts are bounded before expensive password work', async
 // Exercise the shipped dialog handlers with a deferred list request, without a browser or real links.
 async function invitationDialogFixture() {
   const source=client;
-  const control=()=>({dataset:{},disabled:false,classList:{toggle(){}},focus(){this.focused=true;}});
+  const control=()=>({dataset:{},querySelector:control,disabled:false,classList:{toggle(){}},focus(){this.focused=true;}});
   const submit=control(),refresh=control(),input=control(),error={},status={};
   const result={dataset:{},hidden:true,replaceChildren(){this.innerHTML='';},insertAdjacentHTML(){},
     querySelector(){return this.innerHTML.includes('inviteLink')?input:null;}};
   const list={replaceChildren(){this.innerHTML='';},querySelector(){return {querySelector:control};}};
   const section={dataset:{},isConnected:true,setAttribute(){},querySelectorAll:()=>[refresh],
     querySelector:s=>s==='.invitation-list'?list:s==='.invitation-status'?status:s.includes('refresh-invitations')?refresh:null};
-  const form={id:'invite-form',dataset:{tripId:'t'},isConnected:true,elements:{role:{value:'viewer'}},
+  const form={id:'invite-form',insertAdjacentHTML(){},dataset:{tripId:'t'},isConnected:true,elements:{role:{value:'viewer'}},
     setAttribute(){},querySelectorAll:()=>[submit],querySelector:s=>s==='#invite-result'?result:s==='.form-error'?error:submit};
   const dialog={open:true,addEventListener(){},querySelector:s=>s==='.pending-invitations'?section:section.querySelector(s)};
   const row=id=>({id,version:1,role:'viewer',expiresAt:Date.now()+60000});
-  const ctx={identity:0,tripId:'t',sequence:0,form,rows:[]};
-  const actions=runInNewContext(source.replace('void start();','')+`
-    state.trip={id:'t'};
-    invitationDialog=ctx;
-    api=request;
-    ({load:()=>loadInvitations(ctx),create:()=>submitInvite(ctx.form),pending:pendingInvitationRevocations,
-      confirm:row=>showInvitationConfirmation(ctx,dialog.querySelector('.invitation-list').querySelector('li'),row,true)})
-  `,{ctx,window:{addEventListener(){}},document:{querySelector:()=>dialog,addEventListener(){}},
+  const ctx={posts:0,deleteKeys:[],response:{invitations:[row('a'),row('b')]}};
+  const ui=runInNewContext(source.replace('void start();','')+`
+    state.trip={id:'t',role:'admin'};
+    state.invitationManagementEnabled=true;
+    invitations
+  `,{window:{addEventListener(){}},document:{querySelector:()=>dialog,addEventListener(){}},
     location:{hash:'#trip/t/home',origin:'https://example.invalid'},crypto:{randomUUID},setTimeout(){},clearTimeout(){},
-    request:async (path,options)=>{
-      if(!options)return ctx.response;
+    fetch:async (path,{method,headers})=>{
+      if(method==='GET')return {ok:true,json:()=>ctx.response};
+      if(method==='DELETE'){
+        ctx.deleteKeys.push(headers['Idempotency-Key']);
+        throw new Error('lost response');
+      }
       ctx.posts++;
-      return {invitation:{...row('new'),token:'synthetic'}};
+      return {ok:true,json:async()=>({invitation:{...row('new'),token:'synthetic'}})};
     }});
-  ctx.posts=0;
-  ctx.response={invitations:[row('a'),row('b')]};
-  return {ctx,submit,refresh,result,input,error,...actions};
+  const item=id=>({closest:()=>({dataset:{invitationId:id},querySelector:control})});
+  return {
+    ctx,submit,refresh,result,input,error,
+    load:()=>ui.active?ui.actions['refresh-invitations']():ui.mount(form),
+    create:()=>ui.submitInvite(form),
+    revoke:()=>ui.actions['confirm-revoke-invitation'](item('a')),
+    dismiss:()=>ui.actions['dismiss-revoke-invitation'](item('a')),
+    confirm:id=>ui.actions['revoke-invitation'](item(id)),
+    ids:()=>Array.from(list.innerHTML.matchAll(/data-invitation-id="([^"]+)"/g),match=>match[1])
+  };
+}
+
+function assertSameRetry(keys) {
+  assert.equal(keys.length,2);
+  assert.ok(keys[0]);
+  assert.equal(keys[1],keys[0]);
 }
 
 test('an unresolved cancellation cannot erase a different new invitation or steal focus',async()=>{
   const ui=await invitationDialogFixture();
   await ui.load();
-  ui.pending.set('a',{tripId:'t',version:1,key:'same-retry-key'});
+  await ui.revoke();
   await ui.create();
   assert.equal(ui.ctx.posts,1);
   assert.equal(ui.result.hidden,false);
   assert.equal(ui.result.dataset.invitationId,'new');
   assert.ok(ui.input.focused);
   assert.ok(!ui.error.textContent);
-  assert.equal(ui.pending.get('a').key,'same-retry-key');
-  ui.confirm(ui.ctx.rows[0]);
+  await ui.confirm('a');
+  await ui.revoke();
+  assertSameRetry(ui.ctx.deleteKeys);
   assert.equal(ui.result.hidden,false);
-  ui.confirm(ui.ctx.rows[2]);
+  await ui.confirm('new');
   assert.equal(ui.result.hidden,true);
 });
 
 test('returning from a retry preserves the old intent and allows a new share',async()=>{
   const ui=await invitationDialogFixture();
   await ui.load();
-  ui.pending.set('a',{tripId:'t',version:1,key:'original',dismissed:true});
+  await ui.revoke();
+  await ui.dismiss();
   await ui.create();
   assert.equal(ui.result.hidden,false);
   assert.ok(ui.input.focused);
-  assert.equal(ui.pending.get('a').key,'original');
-  assert.equal(ui.ctx.rows.length,3);
+  assert.deepEqual(ui.ids(),['a','b','new']);
+  await ui.confirm('a');
+  await ui.revoke();
+  assertSameRetry(ui.ctx.deleteKeys);
 });
 
 test('initial and refresh reads finish before creation, with no dropped rows or stuck buttons',async()=>{
@@ -485,7 +504,7 @@ test('initial and refresh reads finish before creation, with no dropped rows or 
   }
   await ui.create();
   assert.equal(ui.ctx.posts,1);
-  assert.deepEqual(Array.from(ui.ctx.rows,row=>row.id),['a','b','new']);
+  assert.deepEqual(ui.ids(),['a','b','new']);
   assert.equal(ui.refresh.disabled,false);
   assert.equal(ui.submit.disabled,false);
 });
@@ -546,6 +565,10 @@ async function attachmentRoleFixture() {
     setAttribute(){},querySelectorAll:()=>[submit],querySelector:s=>s==='.form-error'?error:submit};
   const dialog={open:false,addEventListener(){},querySelectorAll:()=>[form],querySelector:()=>error};
   const ctx={role:'viewer',deletes:0,posts:0};
+  const saved=new Map();
+  const sessionStorage={
+    getItem:key=>saved.get(key), setItem:(key,value)=>saved.set(key,value), removeItem:key=>saved.delete(key),
+  };
   const denied={error:{code:'READ_ONLY',message:'열람자는 변경할 수 없어요.'}};
   class Upload {
     upload={};
@@ -556,36 +579,42 @@ async function attachmentRoleFixture() {
   const ui=runInNewContext(source.replace('void start();','')+`
     state.trip={id:'t',role:'editor'};
     state.user={id:'u'};
-    state.reservation={id:'r'};
+    state.reservation={id:'r',type:'stay',title:'숙소',bookingStatus:'confirmed',paymentStatus:'paid'};
+    state.attachments=[];
     renderShell=()=>{};
-    renderReservations=()=>{renderQueue();void runQueue();};
-    renderAttachments=()=>{};
-    ({state,queue:queue(),runQueue,refreshTripPermissions,remove:()=>confirmFileDelete(form)})
-  `,{form,XMLHttpRequest:Upload,window:{addEventListener(){}},document:{addEventListener(){},
-    querySelector:s=>s==='#upload-queue'?list:dialog},location:{hash:'#trip/t/bookings/r'},crypto:{randomUUID},
+    ({state,selectFiles:attachments.selectFiles,reset:attachments.reset,refreshTripPermissions,remove:()=>attachments.confirmFileDelete(form)})
+  `,{form,sessionStorage,XMLHttpRequest:Upload,window:{addEventListener(){}},document:{addEventListener(){},
+    querySelector:s=>s==='#upload-queue'?list:s==='#attachment-list'?null:dialog},location:{hash:'#trip/t/bookings/r'},crypto:{randomUUID},
     fetch:async(path,{method})=>{
       if(method==='DELETE'){ctx.deletes++;return {ok:false,status:403,json:async()=>denied};}
       if(path==='/api/trips/t' && ctx.offline)throw new Error('offline');
       return {ok:true,json:async()=>path==='/api/trips/t'?{trip:{role:ctx.role}}:{attachments:[]}};
     }});
-  return {ctx,submit,dialog,list,...ui};
+  return {ctx,submit,dialog,list,...ui,
+    queuedKeys:()=>JSON.parse(saved.get('yeomoa-upload:u:t:r')||'[]').map(entry=>entry.key)
+  };
 }
 
 test('attachment upload denial pauses the queue and hides retries until editing is restored',async()=>{
   const ui=await attachmentRoleFixture();
   ui.ctx.offline=true;
-  const keys=[randomUUID(),randomUUID()];
-  for(const key of keys)ui.queue.push({key,file:{},name:'test.png',size:70,status:'queued'});
-  await ui.runQueue();
+  const upload=ui.selectFiles(['a.png','b.png'].map(name=>({name,type:'image/png',size:70,lastModified:1})));
+  const keys=ui.queuedKeys();
+  assert.equal(new Set(keys).size,2);
+  await upload;
   assert.equal(ui.state.trip.role,'viewer');
   assert.equal(ui.ctx.posts,1);
   assert.doesNotMatch(ui.list.innerHTML,/retry-upload|전송 대기 중/);
   ui.ctx.offline=false;
   ui.ctx.role='editor';
   await ui.refreshTripPermissions();
-  assert.deepEqual(Array.from(ui.queue,e=>e.key),keys);
+  assert.deepEqual(ui.queuedKeys(),keys);
   assert.equal(ui.ctx.posts,1);
   assert.equal(ui.list.innerHTML.match(/retry-upload/g)?.length,2);
+  ui.reset('other');
+  assert.deepEqual(ui.queuedKeys(),keys);
+  ui.reset('t');
+  assert.deepEqual(ui.queuedKeys(),[]);
 });
 
 test('open file deletion locks on downgrade and on 403, including after busy cleanup',async()=>{
