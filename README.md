@@ -95,6 +95,8 @@ npm run verify
 
 [GitHub Actions](.github/workflows/ci.yml)는 push·PR·수동 실행 시 위 검사를 수행합니다. 운영 설정이나 Google 키를 사용하지 않습니다. 실행마다 전용 데이터베이스와 임시 저장소를 만들고 종료 시 해당 컨테이너와 자료를 정리합니다. 기존 개발·운영 DB를 연결하지 마세요. 브라우저 검사는 기기 실측과 구분합니다.
 
+배포 전에는 `npm run test:gateway`를 별도로 실행합니다. 이 명령은 OpenSSL과 tar를 사용하며, 로컬 Docker에서 [Mac mini 게이트웨이 설정](scripts/mac-mini/gateway.conf.in)을 실제 Nginx에 적용합니다. Chromium 데스크톱·모바일에서 여행 요약, 준비 템플릿, 예약 PDF, 장소·일정 저장 응답이 끊긴 뒤 새로고침과 재시도를 확인합니다. 임시 인증서와 가상 계정 헤더로 Tailscale Serve 구간을 재현하므로 실제 기기의 접근 권한과 인증서는 배포 시 별도로 확인해야 합니다.
+
 ### 테스트를 추가할 때
 
 - Spring 통합 검사는 기능별 테스트 클래스에서 `@YeomoaIntegration`과 `ApiTestSupport`를 함께 사용합니다. 같은 Spring 컨텍스트가 파일 저장소의 잠금을 유지합니다. DB가 필요 없는 준비 규칙은 `PreparationDomainTest`에서 검사합니다.
@@ -154,7 +156,7 @@ v0.4와 이전 [v0.2](preview/app.html), [v0.3](preview/v3/index.html), [여행 
 
 준비 템플릿도 같은 명령으로 검사합니다. 다른 탭에서 출발일을 바꾸고, 첫 탭에서 충돌 안내를 따라 여행을 새로고침한 뒤 다시 선택하면 새 항목에만 변경된 날짜가 적용되는지 확인합니다. 구버전 호환 검사에서는 준비 목록 응답에서 `templates`만 생략해 템플릿 버튼이 숨겨지는지 확인합니다. 직접 추가한 항목은 테스트 서버에 저장한 뒤 새로고침해 확인합니다.
 
-`npm run test:browser`와 `npm run test:integration`은 종료 시 이번 실행의 임시 컨테이너·네트워크·이미지 태그와 로컬 포트가 정리됐는지 확인합니다. 테스트가 통과해도 정리를 확인할 수 없으면 명령이 실패합니다. `Could not confirm cleanup` 뒤의 실행 이름과 항목을 확인하세요. 기존 서비스나 같은 포트를 다시 사용하는 다른 프로그램을 임의로 종료하지 마세요.
+`npm run test:browser`, `npm run test:integration`, `npm run test:gateway`는 종료 시 이번 실행의 임시 컨테이너·네트워크·이미지 태그와 로컬 포트가 정리됐는지 확인합니다. 테스트가 통과해도 정리를 확인할 수 없으면 명령이 실패합니다. `Could not confirm cleanup` 뒤의 실행 이름과 항목을 확인하세요. 기존 서비스나 같은 포트를 다시 사용하는 다른 프로그램을 임의로 종료하지 마세요.
 
 기존 [초기 브랜드 미리보기](preview/index.html)는 이전 자산 확인용으로 유지합니다. 수용된 v0.2의 Yeomoa·녹색 티켓·중립 종이색·58px 홈 준비 행·44px 체크 영역을 `public/`에 이어갔습니다. 현재 운영 버전은 예약·장소·일정 메뉴를 활성화하며 이전 서버는 기능 지원 여부에 따라 비활성화합니다. 가상 여행·예약·장소를 자동으로 넣지 않습니다. 장소·일정 API는 Spring 전용이며 이전 Node 서버에는 추가하지 않았습니다.
 

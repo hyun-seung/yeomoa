@@ -2,15 +2,18 @@ import {expect} from '@playwright/test';
 import {join} from 'node:path';
 
 // Reuse the authenticated places test context to stay within the sign-up limit.
-export async function exerciseToday(context, owner, info) {
+export async function exerciseToday(context, owner, info, apiPrefix='/api') {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', e=>errors.push(e.message));
-  await page.route('https://**', route=>{errors.push('unexpected external request');return route.abort();});
+  await page.route(url=>url.origin!==info.project.use.baseURL, route=>{
+    errors.push('unexpected external request');
+    return route.abort();
+  });
   try {
     const day='2030-03-26';
-    const {trip}=await owner('/api/trips',{name:'도쿄 봄 여행',destination:'일본 · 도쿄',startDate:'2030-03-25',endDate:'2030-03-28'});
-    const base='/api/trips/'+trip.id, home='/#trip/'+trip.id+'/home';
+    const {trip}=await owner(apiPrefix+'/trips',{name:'도쿄 봄 여행',destination:'일본 · 도쿄',startDate:'2030-03-25',endDate:'2030-03-28'});
+    const base=apiPrefix+'/trips/'+trip.id, home='/#trip/'+trip.id+'/home';
     const {place}=await owner(base+'/places',{name:'구라마에 커피',address:'도쿄 구라마에',category:'cafe'});
     const {reservation}=await owner(base+'/reservations',{title:'도쿄 타워',type:'tour',startLocal:day+'T18:30',startZone:'Asia/Tokyo'});
     for (const [i,[title,localTime]] of [['센소지','09:00'],['구라마에 커피','11:30'],['시장 점심','13:00'],['강변 산책','15:00'],['기념품 고르기',null]].entries()) {

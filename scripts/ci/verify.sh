@@ -8,6 +8,7 @@ name=yeomoa-spring-$(openssl rand -hex 8)-test
 db=$name-db
 app=$name-app
 runner=$name-runner
+gateway=$name-gateway
 bases=()
 cleanup() {
   local result=$? cleanup_result=0
@@ -16,10 +17,10 @@ cleanup() {
     import {spawnSync} from "node:child_process";
     import {createServer} from "node:net";
     import {setTimeout as pause} from "node:timers/promises";
-    const [runner,app,db,name,...bases] = process.argv.slice(1);
+    const [runner,app,db,gateway,name,...bases] = process.argv.slice(1);
     const docker=(...args)=>spawnSync("docker",args,{timeout:15000,killSignal:"SIGKILL",encoding:"utf8"});
     // Some resources may not have been created. Verify the final state even after an error.
-    docker("rm","-fv",runner,app,db);
+    docker("rm","-fv",gateway,runner,app,db);
     docker("network","rm",name);
     docker("image","rm",name+":local");
     function pending(resource) {
@@ -46,7 +47,7 @@ cleanup() {
         await pause(200);
       }
     }
-  ' "$runner" "$app" "$db" "$name" "${bases[@]:-}" || cleanup_result=1
+  ' "$runner" "$app" "$db" "$gateway" "$name" "${bases[@]:-}" || cleanup_result=1
   rm -rf -- "$work" || cleanup_result=1
   if (( result != 0 )); then exit "$result"; fi
   exit "$cleanup_result"
@@ -69,7 +70,13 @@ for i in {1..60}; do
 done
 docker exec "$db" pg_isready -h 127.0.0.1 -U yeomoa -d yeomoa_test
 
-if [[ ${1:-} != --browser-only ]]; then
+gateway_mode=0
+app_network=(-p 127.0.0.1::8080)
+if [[ ${1:-} == --gateway ]]; then
+  source scripts/ci/gateway.sh
+  gateway_mode=1
+  app_network=(--network-alias app)
+elif [[ ${1:-} != --browser-only ]]; then
   node scripts/ci/fixture-gen.mjs "$work"
   node scripts/ci/legacy-gen.mjs "$work"
   node scripts/export-legacy.mjs --source "$work/legacy/source.sqlite" --output "$work/legacy/export"
@@ -97,15 +104,23 @@ for project in desktop mobile; do
   docker exec "$db" createdb -h /var/run/postgresql -U yeomoa "$database"
   docker run -d --name "$app" --network "$name" --env-file "$work/app.env" \
     -e YEOMOA_JDBC_URL="jdbc:postgresql://$db:5432/$database" \
-    -e YEOMOA_STORAGE_MIN_FREE_BYTES=0 -p 127.0.0.1::8080 \
+    -e YEOMOA_STORAGE_MIN_FREE_BYTES=0 "${app_network[@]}" \
     --tmpfs /data:rw,uid=10001,gid=10001,mode=700 "$name:local" >/dev/null
-  base="http://$(docker port "$app" 8080/tcp)"
-  bases+=("$base")
+  if (( gateway_mode )); then
+    start_gateway
+    health=(-k "$base/yeomoa/api/session")
+  else
+    base="http://$(docker port "$app" 8080/tcp)"
+    bases+=("$base")
+    health=("$base/api/session")
+  fi
+  echo "Testing $project on $base ($name)"
   for i in {1..60}; do
-    if curl -fs --max-time 2 "$base/api/session" >/dev/null; then break; fi
+    if curl -fs --max-time 2 "${health[@]}" >/dev/null; then break; fi
     sleep 1
   done
-  curl -fsS --max-time 5 "$base/api/session" >/dev/null
-  YEOMOA_TEST_URL="$base" ./node_modules/.bin/playwright test --project="$project"
+  curl -fsS --max-time 5 "${health[@]}" >/dev/null
+  YEOMOA_TEST_GATEWAY="$gateway_mode" YEOMOA_TEST_URL="$base" ./node_modules/.bin/playwright test --project="$project"
+  if (( gateway_mode )); then docker rm -fv "$gateway" >/dev/null; fi
   docker rm -fv "$app" >/dev/null
 done
