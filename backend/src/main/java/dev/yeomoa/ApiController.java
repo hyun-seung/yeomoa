@@ -1,44 +1,33 @@
 package dev.yeomoa;
 
 import static dev.yeomoa.ApiResponses.send;
-import static dev.yeomoa.ApiResponses.sessionBody;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.util.Map;
+import java.util.List;
+import java.util.regex.Matcher;
 import org.springframework.boot.webmvc.error.ErrorController;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 public class ApiController implements ErrorController {
-    private final AuthenticationService auth;
-    private final ApiRequests requests;
     private final StaticAssets assets;
+    private final ApiRequests requests;
     private final WebConfiguration.MapsSettings maps;
-    private final AccountService accounts;
-    private final MutationService mutations;
+    private final AccountRoutes accounts;
     private final TripRoutes trips;
-    private final PreparationRoutes preparation;
-    private final ItineraryRoutes itinerary;
-    private final PlaceRoutes places;
-    private final ReservationRoutes reservations;
+    private final List<AuthenticatedRoute> routes;
 
-    ApiController(AccountService accounts, MutationService mutations, AuthenticationService auth, ApiRequests requests, StaticAssets assets,
-                  WebConfiguration.MapsSettings maps, TripRoutes trips, PreparationRoutes preparation, ItineraryRoutes itinerary,
-                  PlaceRoutes places, ReservationRoutes reservations) {
-        this.accounts = accounts;
-        this.mutations = mutations;
-        this.auth = auth;
-        this.requests = requests;
+    ApiController(StaticAssets assets, ApiRequests requests, WebConfiguration.MapsSettings maps,
+                  AccountRoutes accounts, TripRoutes trips, List<AuthenticatedRoute> routes) {
         this.assets = assets;
+        this.requests = requests;
         this.maps = maps;
+        this.accounts = accounts;
         this.trips = trips;
-        this.preparation = preparation;
-        this.itinerary = itinerary;
-        this.places = places;
-        this.reservations = reservations;
+        this.routes = routes;
     }
 
     @RequestMapping("/error")
@@ -63,58 +52,32 @@ public class ApiController implements ErrorController {
             assets.serve(path, method, request, response);
             return;
         }
-        var session = (AuthenticationService.Session) request.getAttribute("yeomoa.session");
+        AuthenticationService.Session session = (AuthenticationService.Session) request.getAttribute("yeomoa.session");
         if (method.equals("GET") && path.equals("/api/session")) {
-            var result = auth.session(session);
-            if (result.cookie() != null) response.setHeader("Set-Cookie", result.cookie());
-            send(response, 200, sessionBody(result));
+            accounts.session(response, session);
             return;
         }
         if (method.equals("POST") && (path.equals("/api/login") || path.equals("/api/register"))) {
-            boolean register = path.equals("/api/register");
-            var result = auth.authenticate(session, requests.body(request), register);
-            response.setHeader("Set-Cookie", result.cookie());
-            send(response, register ? 201 : 200, sessionBody(result));
+            accounts.authenticate(request, response, session);
             return;
         }
 
         if (session == null || session.userId() == null) throw DomainFailure.expired();
-        if (path.equals("/api/account") && method.equals("GET")) {
-            send(response,200,requests.read(session,()->accounts.preview(session.userId())));
-            return;
-        }
-        if (path.equals("/api/account/profile") && method.equals("PUT")) {
-            Object raw = requests.body(request);
-            send(response,mutations.mutate(session,request.getHeader("Idempotency-Key"),method,path,raw,
-                ()->{},()->accounts.profile(session.userId(),raw)),false);
-            return;
-        }
-        if (path.equals("/api/account/password") && method.equals("PUT")
-                || path.equals("/api/account") && method.equals("DELETE")) {
-            accounts.change(session,requests.body(request),method.equals("DELETE"));
-            response.setHeader("Set-Cookie",AuthenticationService.cookie("",0));
-            send(response,200,Map.of("loggedOut",true));
+        if (path.equals("/api/account") || path.startsWith("/api/account/") || path.equals("/api/logout")) {
+            accounts.handle(request, response, session);
             return;
         }
         if (path.equals("/api/maps-config") && method.equals("GET")) {
             send(response, 200, requests.read(session, maps::client));
             return;
         }
-        if (path.equals("/api/logout") && method.equals("POST")) {
-            auth.logout(session, requests.body(request));
-            response.setHeader("Set-Cookie", AuthenticationService.cookie("", 0));
-            send(response, 200, Map.of("loggedOut", true));
+
+        for (AuthenticatedRoute route : routes) {
+            Matcher match = route.path().matcher(path);
+            if (!match.matches()) continue;
+            route.handle(request, response, session, match);
             return;
         }
-
-        var tasks = PreparationRoutes.PATH.matcher(path);
-        var schedule = ItineraryRoutes.PATH.matcher(path);
-        var place = PlaceRoutes.PATH.matcher(path);
-        var reservation = ReservationRoutes.PATH.matcher(path);
-        if (tasks.matches()) preparation.handle(request, response, session, tasks);
-        else if (schedule.matches()) itinerary.handle(request, response, session, schedule);
-        else if (place.matches()) places.handle(request, response, session, place);
-        else if (reservation.matches()) reservations.handle(request, response, session, reservation);
-        else trips.handle(request, response, session);
+        trips.handle(request, response, session);
     }
 }

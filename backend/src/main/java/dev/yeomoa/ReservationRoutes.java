@@ -10,26 +10,30 @@ import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 
 @Component
-final class ReservationRoutes {
-    static final Pattern PATH = Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/reservations(?:/([a-zA-Z0-9-]+)(/attachments(?:/([a-zA-Z0-9-]+)(/content)?)?)?)?");
+final class ReservationRoutes implements AuthenticatedRoute {
+    private static final Pattern PATH = Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/reservations(?:/([a-zA-Z0-9-]+)(/attachments(?:/([a-zA-Z0-9-]+)(/content)?)?)?)?");
 
     private final ReservationService reservations;
     private final AttachmentService files;
     private final TripService trips;
     private final ApiRequests requests;
-    private final MutationService mutations;
 
     ReservationRoutes(ReservationService reservations, AttachmentService files, TripService trips,
-                      ApiRequests requests, MutationService mutations) {
+                      ApiRequests requests) {
         this.reservations = reservations;
         this.files = files;
         this.trips = trips;
         this.requests = requests;
-        this.mutations = mutations;
     }
 
-    void handle(HttpServletRequest request, HttpServletResponse response, AuthenticationService.Session session,
-                Matcher match) throws IOException {
+    @Override
+    public Pattern path() {
+        return PATH;
+    }
+
+    @Override
+    public void handle(HttpServletRequest request, HttpServletResponse response,
+                       AuthenticationService.Session session, Matcher match) throws IOException {
         String path = request.getRequestURI();
         String method = request.getMethod();
         String trip = match.group(1), reservation = match.group(2), attachmentPath = match.group(3),
@@ -76,7 +80,7 @@ final class ReservationRoutes {
         else reservations.get(trip, reservation, actor, "write", false);
         Object raw = requests.body(request);
         var in = ReservationRequests.parse(raw, reservation != null);
-        send(response, mutations.mutate(session, request.getHeader("Idempotency-Key"), method, path, raw, () -> {
+        send(response, requests.mutate(request, session, raw, () -> {
             if (reservation == null) trips.member(trip, actor, "write", true);
             else reservations.get(trip, reservation, actor, "write", true);
         }, () -> reservations.save(trip, reservation, actor, in)), false);

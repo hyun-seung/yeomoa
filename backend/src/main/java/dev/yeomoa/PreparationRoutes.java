@@ -12,8 +12,8 @@ import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 
 @Component
-final class PreparationRoutes {
-    static final Pattern PATH = Pattern.compile(
+final class PreparationRoutes implements AuthenticatedRoute {
+    private static final Pattern PATH = Pattern.compile(
         "/api/(?:my-task-templates|trips/(?<trip>[a-zA-Z0-9-]+)/(?<kind>tasks|task-templates))"
         + "(?:/(?<id>[a-zA-Z0-9-]+))?");
 
@@ -21,19 +21,23 @@ final class PreparationRoutes {
     private final PreparationService tasks;
     private final PersonalTemplates personal;
     private final ApiRequests requests;
-    private final MutationService mutations;
 
     PreparationRoutes(TripService trips, PreparationService tasks, PersonalTemplates personal,
-                      ApiRequests requests, MutationService mutations) {
+                      ApiRequests requests) {
         this.trips = trips;
         this.tasks = tasks;
         this.personal = personal;
         this.requests = requests;
-        this.mutations = mutations;
     }
 
-    void handle(HttpServletRequest request, HttpServletResponse response, AuthenticationService.Session session,
-                Matcher match) throws IOException {
+    @Override
+    public Pattern path() {
+        return PATH;
+    }
+
+    @Override
+    public void handle(HttpServletRequest request, HttpServletResponse response,
+                       AuthenticationService.Session session, Matcher match) throws IOException {
         String trip = match.group("trip"), id = match.group("id"), actor = session.userId();
         if (trip == null) {
             library(request, response, session, id);
@@ -58,8 +62,7 @@ final class PreparationRoutes {
             send(response, 200, requests.read(session, () -> Map.of("userId", actor, "templates", personal.list(actor))));
         } else if (id == null && method.equals("POST") || id != null && List.of("PUT", "DELETE").contains(method)) {
             Object raw = requests.body(request);
-            send(response, mutations.mutate(session, request.getHeader("Idempotency-Key"), method, request.getRequestURI(),
-                raw, () -> {}, () -> personal.save(actor, method, id, raw)), false);
+            send(response, requests.mutate(request, session, raw, () -> {}, () -> personal.save(actor, method, id, raw)), false);
         } else throw DomainFailure.notFound();
     }
 
@@ -71,19 +74,18 @@ final class PreparationRoutes {
     private MutationService.Reply write(HttpServletRequest request, AuthenticationService.Session session,
                                         String trip, String id, boolean template) throws IOException {
         String actor = session.userId(), method = request.getMethod();
-        String path = request.getRequestURI(), key = request.getHeader("Idempotency-Key");
         // Check before reading the body and again within the transaction, including replay.
         checkTaskAccess(trip, template ? null : id, actor);
         Object raw = requests.body(request);
         if (template) {
             if (id != null || !method.equals("POST")) throw DomainFailure.notFound();
-            return mutations.mutate(session, key, method, path, raw,
+            return requests.mutate(request, session, raw,
                 () -> trips.member(trip, actor, "write", true),
                 () -> tasks.applyTemplate(trip, actor, raw instanceof Map<?,?> body && body.containsKey("personalId")
                     ? personal.select(actor, raw) : PreparationRequests.template(raw)));
         }
         if (method.equals("POST") && id == null || method.equals("PUT") && id != null) {
-            return mutations.mutate(session, key, method, path, raw,
+            return requests.mutate(request, session, raw,
                 () -> checkTaskAccess(trip, id, actor), () -> {
                     var input = PreparationRequests.task(raw, id != null);
                     tasks.authorize(trip, id, actor, input);
@@ -91,7 +93,7 @@ final class PreparationRoutes {
                 });
         }
         if (method.equals("DELETE") && id != null) {
-            return mutations.mutate(session, key, method, path, raw,
+            return requests.mutate(request, session, raw,
                 () -> tasks.authorize(trip, id, actor, null), () -> tasks.delete(trip, id, actor, raw));
         }
         throw DomainFailure.notFound();

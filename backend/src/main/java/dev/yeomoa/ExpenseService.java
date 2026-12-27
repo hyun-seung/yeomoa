@@ -96,28 +96,51 @@ final class ExpenseService {
             "summary",data.accounts().values().stream().map(ExpenseService::summary).toList());
     }
 
-    MutationService.Reply write(String trip, String actor, String collection, String method, String id, Object raw) {
-        boolean transfer = collection.equals("settlements"), delete = method.equals("DELETE"), create = id == null;
-        var input = Input.object(raw, delete ? List.of("version")
-            : transfer ? List.of("version","senderId","recipientId","currency","amount")
-            : List.of("version","title","spentOn","category","payerId","participantIds","currency","amount","splitMode","splitValues"));
-        long version = Input.version(input.get("version"));
-        if (lock(trip,true) != version) Input.changed(0);
-        if (create) id = Sql.id();
-        if (delete) {
-            int count = db.update(transfer ? "DELETE FROM settlements WHERE trip_id=? AND id=?"
-                : "DELETE FROM expenses WHERE trip_id=? AND id=?", trip,id);
-            if (count == 0) throw DomainFailure.notFound();
-        } else {
-            if (create && db.queryForObject(transfer ? "SELECT count(*) FROM settlements WHERE trip_id=?"
-                    : "SELECT count(*) FROM expenses WHERE trip_id=?",Integer.class,trip) >= MAX_ROWS)
-                throw invalid("여행별 최대 기록 수에 도달했어요.");
-            String currency = Input.choice(input.get("currency"), CURRENCIES,"CURRENCY","지원하는 통화를 선택해 주세요.");
-            long amount = ExpenseAmounts.parse(currency, input.get("amount"), transfer);
-            if (transfer) settle(trip, actor, id, currency, amount, input);
-            else expense(trip, id, create, currency, amount, input);
+    enum Operation {
+        ADD, EDIT, REMOVE, SETTLE, REVERSE;
+
+        List<String> fields() {
+            return switch (this) {
+                case ADD, EDIT -> List.of("version", "title", "spentOn", "category", "payerId", "participantIds",
+                    "currency", "amount", "splitMode", "splitValues");
+                case SETTLE -> List.of("version", "senderId", "recipientId", "currency", "amount");
+                case REMOVE, REVERSE -> List.of("version");
+            };
         }
-        return saved(trip,id,version,create);
+    }
+
+    MutationService.Reply write(String trip, String actor, Operation operation, String id, Object raw) {
+        Map<String, Object> input = Input.object(raw, operation.fields());
+        long version = Input.version(input.get("version"));
+        if (lock(trip, true) != version) Input.changed(0);
+
+        boolean create = operation == Operation.ADD || operation == Operation.SETTLE;
+        if (create) id = Sql.id();
+        switch (operation) {
+            case REMOVE, REVERSE -> {
+                String sql = operation == Operation.REVERSE
+                    ? "DELETE FROM settlements WHERE trip_id=? AND id=?"
+                    : "DELETE FROM expenses WHERE trip_id=? AND id=?";
+                if (db.update(sql, trip, id) == 0) throw DomainFailure.notFound();
+            }
+            case ADD, EDIT, SETTLE -> {
+                boolean transfer = operation == Operation.SETTLE;
+                if (create) checkCapacity(trip, transfer);
+                String currency = Input.choice(input.get("currency"), CURRENCIES, "CURRENCY", "지원하는 통화를 선택해 주세요.");
+                long amount = ExpenseAmounts.parse(currency, input.get("amount"), transfer);
+                if (transfer) settle(trip, actor, id, currency, amount, input);
+                else expense(trip, id, create, currency, amount, input);
+            }
+        }
+        return saved(trip, id, version, create);
+    }
+
+    private void checkCapacity(String trip, boolean transfer) {
+        String sql = transfer ? "SELECT count(*) FROM settlements WHERE trip_id=?"
+            : "SELECT count(*) FROM expenses WHERE trip_id=?";
+        if (db.queryForObject(sql, Integer.class, trip) >= MAX_ROWS) {
+            throw invalid("여행별 최대 기록 수에 도달했어요.");
+        }
     }
 
     MutationService.Reply budget(String trip, String currency, boolean delete, Object raw) {

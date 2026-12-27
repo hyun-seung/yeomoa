@@ -71,7 +71,7 @@ class AttachmentOwnershipTest {
         };
         try(Storage storage=new Storage(root)) {
             String key="1".repeat(64);Files.write(storage.object(key),new byte[]{1});
-            var service=new Attachments(new MutationService(null,tx,auth,null),auth,storage,key);
+            Attachments service = new Attachments(new MutationService(null, tx, auth, null, null),auth,storage,key);
             WebConfiguration.RequestBudget.current.set(new WebConfiguration.RequestBudget(TimeUnit.SECONDS.toNanos(5)));
             try {
                 RuntimeException failure=assertThrows(RuntimeException.class,()->service.lockedOpen(session(),"trip","reservation","attachment",false,null,null));
@@ -86,7 +86,7 @@ class AttachmentOwnershipTest {
         Transactions tx=new Transactions();Auth auth=new Auth(tx);
         try(Storage storage=new Storage(root)) {
             String key="2".repeat(64);Files.write(storage.object(key),new byte[]{1});
-            var service=new Attachments(new MutationService(null,tx,auth,null),auth,storage,key);
+            Attachments service = new Attachments(new MutationService(null, tx, auth, null, null),auth,storage,key);
             try(var opened=service.lockedOpen(session(),"trip","reservation","attachment",false,null,null)) {
                 assertSame(storage.opened,opened.channel());assertTrue(opened.channel().isOpen());
                 assertFalse(TransactionSynchronizationManager.isActualTransactionActive());

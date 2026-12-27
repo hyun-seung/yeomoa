@@ -8,24 +8,27 @@ import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 
 @Component
-final class ItineraryRoutes {
-    static final Pattern PATH = Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/itinerary(?:/([a-zA-Z0-9-]+))?");
+final class ItineraryRoutes implements AuthenticatedRoute {
+    private static final Pattern PATH = Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/itinerary(?:/([a-zA-Z0-9-]+))?");
 
     private final ItineraryService itinerary;
     private final TripExport tripExport;
     private final ApiRequests requests;
-    private final MutationService mutations;
 
-    ItineraryRoutes(ItineraryService itinerary, TripExport tripExport, ApiRequests requests, MutationService mutations) {
+    ItineraryRoutes(ItineraryService itinerary, TripExport tripExport, ApiRequests requests) {
         this.tripExport = tripExport;
         this.itinerary = itinerary;
         this.requests = requests;
-        this.mutations = mutations;
     }
 
-    void handle(HttpServletRequest request, HttpServletResponse response, AuthenticationService.Session session,
-                Matcher match) throws IOException {
-        String path = request.getRequestURI();
+    @Override
+    public Pattern path() {
+        return PATH;
+    }
+
+    @Override
+    public void handle(HttpServletRequest request, HttpServletResponse response,
+                       AuthenticationService.Session session, Matcher match) throws IOException {
         String method = request.getMethod();
         String trip = match.group(1), id = match.group(2), actor = session.userId();
         if ("export".equals(id)) {
@@ -42,7 +45,7 @@ final class ItineraryRoutes {
 
         itinerary.authorize(trip, id, actor, null, false);
         Object raw = requests.body(request);
-        send(response, mutations.mutate(session, request.getHeader("Idempotency-Key"), method, path, raw,
+        send(response, requests.mutate(request, session, raw,
             () -> itinerary.authorize(trip, id, actor, raw, true),
             () -> method.equals("DELETE") ? itinerary.delete(trip, id, actor, raw)
                 : "order".equals(id) ? itinerary.reorder(trip, actor, raw) : itinerary.save(trip, id, actor, raw)), false);

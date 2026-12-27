@@ -34,6 +34,12 @@ final class ApiRequests {
         }
     }
 
+    MutationService.Reply mutate(HttpServletRequest request, AuthenticationService.Session session, Object raw,
+                                 Runnable authorize, Supplier<MutationService.Reply> action) {
+        return mutations.mutate(session, request.getHeader("Idempotency-Key"), request.getMethod(),
+            request.getRequestURI(), raw, authorize, action);
+    }
+
     <T> T read(AuthenticationService.Session session, Supplier<T> action) {
         return mutations.transaction(() -> {
             auth.current(session, true, false);

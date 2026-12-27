@@ -15,7 +15,11 @@ public class MutationService {
     final TransactionTemplate transactions;
     final AuthenticationService authentication;
     final TripService trips;
-    MutationService(JdbcTemplate db, PlatformTransactionManager manager, AuthenticationService authentication, TripService trips) {
+    private final InvitationService invitations;
+
+    MutationService(JdbcTemplate db, PlatformTransactionManager manager, AuthenticationService authentication,
+                    TripService trips, InvitationService invitations) {
+        this.invitations = invitations;
         this.db=db; this.transactions=new TransactionTemplate(manager);
         this.transactions.setIsolationLevel(2); this.transactions.setTimeout(3);
         this.authentication=authentication; this.trips=trips;
@@ -59,7 +63,7 @@ public class MutationService {
         // Solo deletion scrubs stored trip response bodies. The receipt still proves completion.
         if(type.equals("trip-exit"))text=json(Map.of("left",true));
         if(type.equals("profile"))text=json(Map.of("user",authentication.user(actor)));
-        if(type.equals("invitation"))text=trips.replayInvitation(actor,text);
+        if(type.equals("invitation"))text=invitations.replayIssue(actor, text);
         if(type.equals("member-role"))text=trips.replayMemberRole(id,actor,text);
         if(type.equals("membership"))text=json(Input.map("tripId",id,"role",trips.member(id,actor,"read",true)));
         return new Reply(((Number)p.get("status")).intValue(),text,type,id,true);

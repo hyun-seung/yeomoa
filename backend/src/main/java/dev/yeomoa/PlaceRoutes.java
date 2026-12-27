@@ -10,22 +10,25 @@ import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 
 @Component
-final class PlaceRoutes {
-    static final Pattern PATH = Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/places(?:/([a-zA-Z0-9-]+)(/vote)?)?");
+final class PlaceRoutes implements AuthenticatedRoute {
+    private static final Pattern PATH = Pattern.compile("/api/trips/([a-zA-Z0-9-]+)/places(?:/([a-zA-Z0-9-]+)(/vote)?)?");
 
     private final PlaceService places;
     private final ApiRequests requests;
-    private final MutationService mutations;
 
-    PlaceRoutes(PlaceService places, ApiRequests requests, MutationService mutations) {
+    PlaceRoutes(PlaceService places, ApiRequests requests) {
         this.places = places;
         this.requests = requests;
-        this.mutations = mutations;
     }
 
-    void handle(HttpServletRequest request, HttpServletResponse response, AuthenticationService.Session session,
-                Matcher match) throws IOException {
-        String path = request.getRequestURI();
+    @Override
+    public Pattern path() {
+        return PATH;
+    }
+
+    @Override
+    public void handle(HttpServletRequest request, HttpServletResponse response,
+                       AuthenticationService.Session session, Matcher match) throws IOException {
         String method = request.getMethod();
         String trip = match.group(1), id = match.group(2), actor = session.userId();
         boolean voting = match.group(3) != null;
@@ -41,7 +44,7 @@ final class PlaceRoutes {
 
         places.authorize(trip, id, actor, "write", false);
         Object raw = requests.body(request);
-        send(response, mutations.mutate(session, request.getHeader("Idempotency-Key"), method, path, raw,
+        send(response, requests.mutate(request, session, raw,
             () -> places.authorize(trip, id, actor, "write", true),
             () -> voting ? places.vote(trip, id, actor, raw)
                 : method.equals("DELETE") ? places.delete(trip, id, raw)

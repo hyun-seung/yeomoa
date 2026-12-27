@@ -10,6 +10,16 @@
 
 변경 후 `npm run verify`와 [게이트웨이 검사](operations.md#배포-전-게이트웨이-검사)를 실행한다.
 
+## 백엔드 수정 위치
+
+`backend/src/main/java/dev/yeomoa/`의 `ApiController`가 세션을 확인한다. `AccountRoutes`가 회원가입·로그인과 계정 관리를 처리한다. 로그인 후에는 Spring이 주입한 `AuthenticatedRoute` 목록에서 경로 전체가 일치하는 처리기를 호출한다. 새 경로는 등록 순서에 의존하지 않도록 기존 경로와 겹치지 않게 정의한다.
+
+- `MemberRoutes`는 동행·초대·관리자 인계·탈퇴 요청을 맡는다. `InvitationService`는 초대 발급·조회·수락·취소와 발급 재시도 시 링크를 다시 보여 줄 수 있는지 판단한다.
+- `ExpenseRoutes`는 경비·정산·예산의 경로와 HTTP 메서드를 검사한다. `ExpenseService`가 금액, 분담, 정산 조건과 여행별 버전을 확인하고 저장한다.
+- 준비·일정·장소·예약은 각각 `PreparationRoutes`, `ItineraryRoutes`, `PlaceRoutes`, `ReservationRoutes`에서 처리한다. 나머지는 `TripRoutes`에서 여행 관리·방문 지도·변경 이력 경로를 확인한다.
+
+JSON 변경 요청은 `ApiRequests.mutate`에서 원본 경로·메서드·본문과 재시도 키를 `MutationService`로 전달한다. 권한 확인이 필요한 경우 재시도 응답을 반환하기 전에도 트랜잭션 안에서 검사한다. 첨부파일 전송은 기존 전용 처리 경로를 유지한다. `RouteContractTest`에서 권한 검사 순서, 지원하지 않는 요청, 초대 재시도 응답을 확인할 수 있다.
+
 ## 로컬 기능
 
 로컬 Spring V16의 [내 템플릿](api/first-slice.md#내-템플릿-v16)은 `PersonalTemplates`가 계정별로 관리하고 여행에 추가할 때는 기존 `PreparationService`를 거친다. 화면은 `public/preparation.js`에 있다. `npm run verify`에 `PersonalTemplatesTest`와 `tests/browser/personal-templates.spec.mjs`가 포함된다.
