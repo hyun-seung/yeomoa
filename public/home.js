@@ -83,9 +83,22 @@ globalThis.createYeomoaHome = function({
       <span class="route-example">예시 경로</span>${icon('right')}</a>`;
   }
 
-  function todayPanel(events, day, now) {
+  function nextEventIndex(events, now) {
+    const minute = Math.floor(now/60000)*60000;
+    return events.findIndex(e => e.at !== null && e.at >= minute);
+  }
+
+  function countdown(at, now) {
+    const minutes = Math.ceil((at-now)/60000);
+    if (minutes<=0) return '지금';
+    if (minutes<60) return minutes+'분 후';
+    const rest = minutes%60;
+    return Math.floor(minutes/60)+'시간 '+(rest ? rest+'분 ' : '')+'후';
+  }
+
+  function todayPanel(events, day, now, nextIndex=nextEventIndex(events,now)) {
     const schedule = tripHref('schedule')+'/'+day;
-    const next = events.find(e => e.at !== null && e.at >= Math.floor(now/60000)*60000);
+    const next = events[nextIndex];
     const href = e => tripHref(e.edge ? 'bookings' : 'schedule')+'/'+esc(e.row.id);
     const linked = e => !e.edge && e.row.placeId && !e.row.placeDeleted && state.places.find(p=>p.id===e.row.placeId);
     const time = e => e.local ? esc(e.local.slice(11,16)) : '미정';
@@ -103,8 +116,6 @@ globalThis.createYeomoaHome = function({
 
     const place = next && linked(next);
     const directions = place && state.mapsEnabled && globalThis.YeomoaMaps?.directionsUrl(place);
-    const lead = next && Math.max(0,Math.ceil((next.at-now)/60000));
-    const remaining = !lead ? '지금' : lead<60 ? lead+'분 후' : Math.floor(lead/60)+'시간 '+(lead%60 ? lead%60+'분 ' : '')+'후';
     const untimed = events.filter(e=>e.at===null).length;
     const subtitle = next ? [time(next),details(next)].filter(Boolean).join(' · ') :
       untimed ? '시간이 미정이거나 확인이 필요한 일정이 '+untimed+'개 있어요.' : '전체 일정에서 오늘의 동선을 다시 볼 수 있어요.';
@@ -113,17 +124,17 @@ globalThis.createYeomoaHome = function({
       ? `<a class="primary" href="${esc(directions)}" target="_blank" rel="noopener noreferrer" aria-label="Google 지도에서 길찾기 · 새 창">${icon('go')}길찾기</a>`
       : `<a class="primary" href="${next ? href(next) : schedule}">${icon(next?.edge?'bookings':'schedule')}${next?.edge?'예약 상세':'일정 보기'}</a>`;
     const booking = tripHref('bookings');
-    const first = Math.min(Math.max(events.length-5,0),next ? Math.max(0,events.indexOf(next)-1) : events.length);
+    const first = Math.min(Math.max(events.length-5,0),next ? Math.max(0,nextIndex-1) : events.length);
     return `<div class="columns today-grid">
       <section class="panel next-stop">
         ${place ? destination(place,day) : ''}
         <div class="next-label"><b>${icon(place?'go':'clock')}${place?'다음 목적지':next?.edge?'다음 예약':next?'다음 일정':'오늘의 여행'}</b><small>${date}</small></div>
-        <div class="next-name"><h2>${title}</h2>${next?`<span>${remaining}</span>`:''}</div>
+        <div class="next-name"><h2 tabindex="-1">${title}</h2>${next?`<span>${countdown(next.at,now)}</span>`:''}</div>
         <p>${subtitle}</p>
         <div class="next-links">${primary}<a class="secondary" href="${booking}">${icon('clip')}예약 자료</a></div>
       </section>
       <section class="panel day-list">${heading}
-        ${events.slice(first,first+5).map(e=>`<a class="today-row${e===next?' is-next':''}" href="${href(e)}">
+        ${events.slice(first,first+5).map((e,i)=>`<a data-event-index="${first+i}" class="today-row${e===next?' is-next':''}" href="${href(e)}">
           <time>${time(e)}</time><i aria-hidden="true"></i>
           ${placeArt(linked(e) || {category:e.edge?'bookings':'schedule',name:e.row.title})}
           <span><b>${esc(e.row.title)}</b><small>${details(e)}</small></span>
@@ -140,6 +151,32 @@ globalThis.createYeomoaHome = function({
       : todayPanel(state.resources.itinerary.events,homeDate,Date.now());
   }
 
+  function refreshToday(panel, events) {
+    if (!events.length) return;
+    const now = Date.now();
+    const nextIndex = nextEventIndex(events,now);
+    const current = panel.querySelector('.is-next');
+    if (nextIndex === (current ? Number(current.dataset.eventIndex) : -1)) {
+      // Most ticks change only the clock. Keep links and keyboard focus intact.
+      if (current) panel.querySelector('.next-name span').textContent = countdown(events[nextIndex].at,now);
+      return;
+    }
+
+    const focused = panel.contains(document.activeElement) ? document.activeElement : null;
+    const inList = focused?.closest('.day-list');
+    panel.innerHTML = todayPanel(events,homeDate,now,nextIndex);
+    if (!focused) return;
+
+    // A booking can have two rows with the same URL. The day's sorted events
+    // stay fixed between fetches, even when the visible five-row window moves.
+    const area = panel.querySelector(inList ? '.day-list' : '.next-stop');
+    const same = [...area.querySelectorAll('a')].find(link =>
+      link.href===focused.href && link.dataset.eventIndex===focused.dataset.eventIndex);
+    const target = same || area.querySelector(inList ? '.section a' : '.next-name h2');
+    target.focus({preventScroll:true});
+    target.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
+
   // Keep the countdown current without refetching or replacing the rest of the page.
   function tickHome() {
     clearTimeout(homeTimer);
@@ -150,14 +187,7 @@ globalThis.createYeomoaHome = function({
       if (homeDate!==localToday() && navigator.onLine) return void reload();
       const panel=content.querySelector('.today-home');
       if (panel && state.resources.itinerary?.status==='ready') {
-        const focused=panel.contains(document.activeElement) ? document.activeElement : null;
-        const index=focused ? [...panel.querySelectorAll('a')].indexOf(focused) : -1;
-        panel.innerHTML=todayContent();
-        if (focused) {
-          const links=[...panel.querySelectorAll('a')];
-          const target=links[index]?.href===focused.href ? links[index] : links.find(a=>a.href===focused.href);
-          (target||panel).focus({preventScroll:true});
-        }
+        refreshToday(panel,state.resources.itinerary.events);
       }
     }
     homeTimer=setTimeout(tickHome,60000-Date.now()%60000+25);
@@ -223,7 +253,7 @@ globalThis.createYeomoaHome = function({
   function summary(preparation) {
     const ended = state.trip.endDate && state.trip.endDate<homeDate;
     const overview = ended ? travel.recap() : state.resources.itinerary
-      ? `<div class="active-day"><div class="today-home" aria-live="off" tabindex="-1">${todayContent()}</div>${travel.budget()}</div>`
+      ? `<div class="active-day"><div class="today-home" aria-live="off">${todayContent()}</div>${travel.budget()}</div>`
       : travel.budget();
     return overview+
       `<div class="columns">${preparationPanel(preparation)}${bookingsPanel()}</div>`+tripTools()+savedPlaces();

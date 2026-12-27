@@ -50,7 +50,16 @@ dialog:has(.history-view){overscroll-behavior:contain}
 .destructive button.primary:hover{background:#862819}
 [data-account] .form-fields,[data-trip-manage] .form-fields{grid-template-columns:minmax(0,1fr)}
 [data-account] select,[data-account] label,[data-trip-manage] label{min-width:0;max-width:100%}
-.trip-filters{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:20px}
+.trip-controls{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;margin-bottom:20px}
+.trip-search{position:relative;flex:1 1 280px;min-width:0}
+.trip-search>svg{position:absolute;left:14px;top:13px;color:var(--sub);pointer-events:none}
+.trip-search input{padding:10px 46px 10px 42px;border-radius:14px;border-color:var(--line);font:inherit;font-size:16px}
+.trip-search input::placeholder{color:var(--sub);font-size:14px}
+.trip-search input::-webkit-search-cancel-button{display:none}
+.trip-search button{position:absolute;right:1px;top:1px;width:44px;height:44px;border-radius:13px;color:var(--g)}
+.trip-search button:hover{background:var(--mint)}
+.trip-count:not(:empty){margin:-6px 0 14px;color:var(--sub);font-size:14px}
+.trip-filters{display:flex;flex-wrap:wrap;gap:6px}
 .trip-filters button{border:1px solid var(--line);background:#fff;color:var(--sub);border-radius:24px;padding:9px 15px;min-height:42px;font-size:14px;font-weight:600}
 .trip-filters button[aria-pressed=true]{color:white;background:var(--g);border-color:var(--g)}
 .trip-filters span{font-size:12px;margin-left:3px;font-variant-numeric:tabular-nums}
@@ -62,9 +71,10 @@ dialog:has(.history-view){overscroll-behavior:contain}
 .trip-item .trip-card-link{width:max-content;gap:8px;font-size:14px;font-weight:600}
 @media(max-width:660px){
   .trip-grid{grid-template-columns:minmax(0,1fr);gap:16px}
-  .trip-filters{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+  .trip-filters{display:grid;width:100%;grid-template-columns:repeat(4,1fr);gap:4px}
   .trip-filters button{padding:6px 0;font-size:13px;border-radius:14px}
-  .trip-filters span{display:block;margin:2px 0 0}
+  .trip-filters button{flex-direction:column;gap:2px}
+  .trip-filters span{margin:0}
   .trip-item .trip-cover{height:146px;padding:20px}
   .trip-item .trip-cover>strong{font-size:56px}
 }

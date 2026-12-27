@@ -126,10 +126,49 @@ export async function exerciseToday(context, owner, info, apiPrefix='/api') {
     await page.goto(home);
     await panel.getByRole('button',{name:/다시 불러오기/}).click();
     await expect(panel.locator('.is-next')).toContainText('구라마에 커피');
+    await expect(page.locator('#content')).not.toHaveAttribute('aria-busy','true');
+    const directions=panel.getByRole('link',{name:/길찾기/});
+    await directions.focus();
+    const original=await directions.elementHandle();
     await page.clock.fastForward(40*60000);
     await expect(panel.locator('.next-name')).toContainText('지금');
+    await expect(directions).toBeFocused();
+    expect(await original.evaluate(link=>link.isConnected)).toBe(true);
+    await original.dispose();
+
+    // When directions disappear, Enter must not accidentally open the next appointment.
     await page.clock.fastForward(60000);
     await expect(panel.locator('.is-next')).toContainText('시장 점심');
+    const title=panel.getByRole('heading',{name:'시장 점심'});
+    await expect(title).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(panel.locator('.next-links .primary')).toBeFocused();
+
+    // Revisit the same minute as a tab returning from the background.
+    const wakeAt=async minutes=>{
+      await page.clock.setSystemTime(new Date(tokyo+minutes*60000));
+      await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    };
+    await wakeAt(40);
+    const first=panel.locator('.today-row').filter({hasText:'센소지'});
+    await first.focus();
+    await wakeAt(41);
+    await expect(first).toHaveCount(0);
+    const all=panel.getByRole('link',{name:'오늘 일정 전체 보기'});
+    await expect(all).toBeFocused();
+
+    // A row that stays in the window must keep focus, even when its URL also
+    // appears on the next appointment card.
+    const lunch=panel.locator('.today-row').filter({hasText:'시장 점심'});
+    await lunch.focus();
+    await wakeAt(40);
+    await expect(lunch).toBeFocused();
+    await wakeAt(41);
+    await expect(lunch).toBeFocused();
+    const outside=page.locator('#save-offline-trip');
+    await outside.focus();
+    await wakeAt(40);
+    await expect(outside).toBeFocused();
     await panel.locator('.today-row').filter({hasText:'도쿄 타워'}).click();
     await expect(page).toHaveURL(new RegExp('/bookings/'+reservation.id+'$'));
     await page.clock.fastForward(24*3600000);

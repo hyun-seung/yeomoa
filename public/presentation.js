@@ -237,6 +237,24 @@
       `${tenths/10n}${tenths%10n ? '.'+tenths%10n : ''}% 사용`;
     return {left, tenths, percent};
   }
+  function groupTrips(trips, query, today) {
+    const normalize = text => text.normalize('NFKC').toLowerCase();
+    const terms = normalize(query).split(/\s+/).filter(Boolean);
+    const groups = {all:[], active:[], past:[], archive:[]};
+    for (const trip of trips) {
+      if (terms.length) {
+        const text = normalize(trip.name + ' ' + trip.destination);
+        if (!terms.every(term => text.includes(term))) continue;
+      }
+      if (trip.archived) groups.archive.push(trip);
+      else {
+        groups.all.push(trip);
+        groups[trip.endDate && trip.endDate < today ? 'past' : 'active'].push(trip);
+      }
+    }
+    return groups;
+  }
+
   function memberNames(members, userId) {
     const names = new Map();
     const counts = new Map();
@@ -258,6 +276,7 @@
     taskDueLabel,
     prettyDate,
     tripDates,
+    groupTrips,
     activeTripDay,
     dayEvents,
     upcomingReservations,

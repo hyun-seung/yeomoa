@@ -100,7 +100,7 @@ function clearIdentity(purge=true) {
   placeWrites.clear();
   itineraryUI.reset();
 
-  tripFilter='all';
+  resetTripSearch();
   identityId++;
   loadId++;
   Object.assign(state, {user:null, trip:null, trips:[], tasks:[], members:[],places:[],placesEnabled:false,itineraryEnabled:false,itinerary:null,mapsEnabled:false,reservations:[],reservation:null,attachments:[],resources:{},completion:{done:0,total:0,percent:0}});
@@ -401,28 +401,55 @@ async function saveAccount(form) {
   }
 }
 
+const tripLabels = {all:'내 목록',active:'예정·진행',past:'지난 여행',archive:'보관함'};
 let tripFilter = 'all';
-function tripList() {
-  const today = localToday();
-  const groups = {all:[],active:[],past:[],archive:[]};
-  for (const trip of state.trips) {
-    if (trip.archived) groups.archive.push(trip);
-    else {
-      groups.all.push(trip);
-      groups[trip.endDate && trip.endDate<today ? 'past':'active'].push(trip);
+let tripQuery = '';
+
+function resetTripSearch() {
+  tripFilter = 'all';
+  tripQuery = '';
+}
+
+function tripControls() {
+  const tabs = state.tripManagement ? `<div class="trip-filters" role="group" aria-label="여행 분류">
+    ${Object.entries(tripLabels).map(([key,label])=>`<button type="button" data-action="trip-filter" data-filter="${key}">${label} <span></span></button>`).join('')}</div>` : '';
+  return `<div class="trip-controls">
+    <div class="trip-search">${icon('search')}
+      <input id="trip-query" type="search" autocomplete="off" maxlength="120" aria-label="여행 이름 또는 여행지 검색"
+        placeholder="여행 이름 또는 여행지 검색" aria-controls="trip-results" value="${esc(tripQuery)}">
+      <button type="button" aria-label="검색어 지우기" hidden>${icon('x')}</button>
+    </div>${tabs}
+  </div><div class="trip-count" role="status"></div><div id="trip-results" aria-live="off"></div>`;
+}
+
+function emptyTripList(groups) {
+  if (tripQuery.trim()) {
+    const other = groups.all.length ? 'all' : groups.archive.length ? 'archive' : null;
+    if (other && state.tripManagement) {
+      const label = tripLabels[other];
+      return empty('이 분류에는 검색 결과가 없어요.', `${label}에 일치하는 여행이 ${groups[other].length}개 있어요.`,
+        `<button type="button" class="secondary" data-action="trip-filter" data-filter="${other}">${label} 보기</button>`);
     }
+    return empty('검색 결과가 없어요.', '여행 이름이나 여행지를 다른 단어로 검색해 보세요.');
   }
-  const labels = {all:'내 목록',active:'예정·진행',past:'지난 여행',archive:'보관함'};
-  const tabs = state.tripManagement && state.trips.length ? `<div class="trip-filters" role="group" aria-label="여행 분류">
-    ${Object.entries(labels).map(([key,label])=>`<button type="button" data-action="trip-filter" data-filter="${key}" aria-pressed="${tripFilter===key}">${label} <span>${groups[key].length}</span></button>`).join('')}</div>` : '';
-  const trips = groups[tripFilter];
-  const blank = !state.trips.length ? empty('아직 여행이 없어요.', '첫 여행의 이름과 목적지를 정해 보세요.') :
-    tripFilter==='archive' ? empty('보관한 여행이 없어요.','여행 카드의 관리에서 내 목록만 정리할 수 있어요.') :
+  return tripFilter==='archive' ? empty('보관한 여행이 없어요.','여행 카드의 관리에서 내 목록만 정리할 수 있어요.') :
     empty('여기에 표시할 여행이 없어요.', '다른 분류를 선택하거나 새 여행을 만들어 보세요.');
-  return tabs+(trips.length ? `<div class="trip-grid">${trips.map(trip => `<article class="trip-item">
+}
+
+function updateTripResults() {
+  const groups = globalThis.YeomoaPresentation.groupTrips(state.trips,tripQuery,localToday());
+  for (const tab of content.querySelectorAll('.trip-filters button')) {
+    const key = tab.dataset.filter;
+    tab.setAttribute('aria-pressed',String(key===tripFilter));
+    tab.querySelector('span').textContent = groups[key].length;
+  }
+  const trips = groups[tripFilter];
+  content.querySelector('.trip-search button').hidden = !tripQuery;
+  content.querySelector('.trip-count').textContent = tripQuery.trim() ? `${tripLabels[tripFilter]} 검색 결과 ${trips.length}개` : '';
+  content.querySelector('#trip-results').innerHTML = trips.length ? `<div class="trip-grid">${trips.map(trip => `<article class="trip-item">
     <a class="trip-card" href="#trip/${esc(trip.id)}/home"><div class="trip-cover"><span>${esc(trip.destination)}</span><strong>GO.</strong><span class="cover-orbit" aria-hidden="true">${icon('plane')}</span></div>
     <div class="trip-info"><h3>${esc(trip.name)}</h3><p>${esc(dateRange(trip))}</p>${state.changeAlerts?`<span class="trip-badge" data-trip-unread="${esc(trip.id)}" ${trip.unreadCount?'':'hidden'}>${tripBadge(trip.unreadCount)}</span>`:''}<span class="trip-card-link">여행 열기 ${icon('arrow')}</span></div></a>
-    ${state.tripManagement?`<button type="button" class="trip-manage" data-action="trip-manage" data-id="${esc(trip.id)}" aria-label="${esc(trip.name)} 관리">관리</button>`:''}</article>`).join('')}</div>` : blank);
+    ${state.tripManagement?`<button type="button" class="trip-manage" data-action="trip-manage" data-id="${esc(trip.id)}" aria-label="${esc(trip.name)} 관리">관리</button>`:''}</article>`).join('')}</div>` : emptyTripList(groups);
 }
 
 function tripManager(trip,kind) {
@@ -470,7 +497,7 @@ async function saveTripManagement(form) {
     intents.delete(context);
     dialog.close();
     if (kind==='copy') {
-      tripFilter='all';
+      resetTripSearch();
       toast('새 여행에 복제했어요.');
       location.hash='trip/'+result.trip.id+'/home';
     } else {
@@ -489,7 +516,21 @@ async function saveTripManagement(form) {
 function renderTrips() {
   content.innerHTML = `<section class="product-intro"><span class="eyebrow">LESS PLANNING. MORE TRAVEL.</span><h1>여행 준비부터 일정까지,<br><em>한곳에서 가볍게.</em></h1><p>${esc(state.user.displayName)}님, 다음 여행은 어디로 떠나나요?<br>날짜가 정해지지 않아도 준비를 시작할 수 있어요.</p></section>
     ${atlasLink()}<div class="section-heading trips-heading"><h2>나의 여행</h2>${button('create-trip', icon('plus') + '여행 만들기')}</div>
-    ${tripList()}<p class="hint">같은 서버에 접속한 동행자와 여행 정보를 함께 확인해요.</p>`;
+    ${state.trips.length ? tripControls() : empty('아직 여행이 없어요.', '첫 여행의 이름과 목적지를 정해 보세요.')}
+    <p class="hint">같은 서버에 접속한 동행자와 여행 정보를 함께 확인해요.</p>`;
+  if (!state.trips.length) return resetTripSearch();
+  const input = content.querySelector('#trip-query');
+  // Leave the input in place during Korean IME composition and tab changes.
+  input.addEventListener('input', () => {
+    tripQuery = input.value;
+    updateTripResults();
+  });
+  content.querySelector('.trip-search button').addEventListener('click', () => {
+    input.value = tripQuery = '';
+    input.focus();
+    updateTripResults();
+  });
+  updateTripResults();
 }
 
 const isTokyo=()=>/(^|[ ·,\/])(?:도쿄|Tokyo|東京)(?=$|[ ·,\/])/i.test(state.trip.destination);
@@ -549,7 +590,7 @@ const members = globalThis.createYeomoaMembers({
   refreshTripPermissions, historyAccessLost, clearOfflineData, loadView,
   onLeave() {
     discardTripView();
-    tripFilter = 'all';
+    resetTripSearch();
   },
 });
 const attachments = globalThis.createYeomoaAttachments({
@@ -951,7 +992,7 @@ async function saveDomainForm(form, operation) {
     setBusy(form, false);
     closeDialog();
     toast(deleting ? '준비 항목을 삭제했어요.' : '저장했어요.');
-    if (tripForm && !tripId) tripFilter='all';
+    if (tripForm && !tripId) resetTripSearch();
     if (tripForm && !tripId) location.hash = `trip/${data.trip.id}/home`;
     else await loadView();
   } catch (error) {
@@ -1097,7 +1138,7 @@ document.addEventListener('click', async event => {
   if (state.user && state.tripManagement) {
     if (action==='trip-filter') {
       tripFilter=target.dataset.filter;
-      renderTrips();
+      updateTripResults();
       content.querySelector('.trip-filters [aria-pressed=true]').focus({preventScroll:true});
     }
     if (action==='trip-manage' || action==='trip-option') tripManager(state.trips.find(t=>t.id===target.dataset.id),target.dataset.kind);

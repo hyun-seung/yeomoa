@@ -41,6 +41,7 @@
 .next-stop.panel {overflow:hidden;padding:0 23px 22px}
 .next-stop .next-label {margin-top:20px}
 .next-stop .next-name {margin-top:8px}
+.next-name h2:focus-visible {outline:3px solid var(--g);outline-offset:2px;border-radius:4px}
 .next-stop .next-links a {flex:1}
 .next-place {position:relative;isolation:isolate;height:174px;flex:none;margin:0 -23px;padding:0;border-radius:0}
 .next-place>svg:first-child {position:absolute;inset:0;width:100%;height:100%;z-index:-1}
