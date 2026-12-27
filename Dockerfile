@@ -21,7 +21,7 @@ COPY backend/src/main/resources/db/migration/V14__place_votes.sql backend/src/ma
 COPY backend/src/main/resources/db/migration/V15__expense_splits_and_budgets.sql backend/src/main/resources/db/migration/V15__expense_splits_and_budgets.sql
 COPY backend/src/main/resources/db/migration/V16__personal_task_templates.sql backend/src/main/resources/db/migration/V16__personal_task_templates.sql
 COPY public/export.html public/export.css public/export.js public/
-COPY public/expenses.html public/expenses.css public/expenses.js public/
+COPY public/expenses.html public/expenses.css public/expenses.js public/expense-export.js public/
 COPY public/atlas.html public/atlas.css public/atlas.js public/atlas-geo.js public/
 COPY public/index.html public/app.css public/collaboration.css public/planning.css public/travel.css public/app.js public/presentation.js public/reminders.js public/preparation.js public/pending.js public/itinerary.js public/places.js public/home.js public/travel.js public/dialogs.js public/history.js public/invitations.js public/members.js public/attachments.js public/reservations.js public/maps.js public/offline.html public/offline.js public/sw.js public/tokyo.webp public/sky.webp public/places.webp public/
 COPY assets/brand/yeomoa-icon.png assets/brand/yeomoa-icon.png

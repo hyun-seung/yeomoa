@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { test, expect } from '@playwright/test';
+import { downloadLedger } from './expense-export-helpers.mjs';
 
 test('차등 분담, 개인별 정산액과 통화별 예산 · 유실과 충돌', async ({page,context,browser,baseURL}, info) => {
   test.setTimeout(60000);
@@ -36,6 +37,7 @@ test('차등 분담, 개인별 정산액과 통화별 예산 · 유실과 충돌
     const url = '/expenses.html#trip/'+trip.id;
     await page.goto(url);
     await act('budget');
+    await expect(page.locator('[data-act=export]')).toHaveCount(0);
     await field('amount').fill('40000');
     await submit();
     await expect(budget).toContainText('남은 예산 40,000원');
@@ -122,11 +124,41 @@ test('차등 분담, 개인별 정산액과 통화별 예산 · 유실과 충돌
     await expect(guestRow.locator('b')).toHaveText('13.37 USD');
     await submit();
     await expect(budget).toContainText('예산 전액 사용');
+    await test.step('통화별 미리보기와 CSV·JSON 실제 파일 저장', async ()=>{
+      await act('export');
+      const preview = page.locator('.export-preview');
+      await expect(preview).toContainText('31,000원');
+      await expect(preview).toContainText('20.05 USD');
+      await snap('export');
+      const all = JSON.parse(await downloadLedger(page,'json'));
+      expect(all.trip).toBe(trip.name);
+      expect(all.currencies.map(c=>c.currency)).toEqual(['KRW','USD']);
+      expect(all.currencies[1].expenses[0].shares).toContainEqual({person:'민준',amount:'13.37',weight:'2'});
+      expect(JSON.stringify(all)).not.toContain(owner.id);
+      await act('export');
+      await field('scope').selectOption('USD');
+      await expect(preview).not.toContainText('KRW');
+      await page.route(base+'/expenses',route=>route.fulfill({status:503,json:{}}),{times:1});
+      await submit();
+      await expect(page.locator('.warning')).toContainText('다시 시도');
+      const csv=await downloadLedger(page,'csv');
+      expect(csv.charCodeAt(0)).toBe(0xfeff);
+      expect(csv).toContain('"USD","지출","20.05"');
+      expect(csv).toContain('"분담","13.37","민준"');
+      expect(csv).not.toContain('KRW');
+    });
     await page.locator('summary').first().click();
     await act('delete');
     await submit();
     await expect(budget).toContainText('남은 예산 20.05 USD');
     if (info.project.name==='mobile') await page.setViewportSize({width:320,height:720});
+    await act('export');
+    await field('scope').selectOption('USD');
+    await expect(page.locator('.export-preview')).toContainText('지출 0건');
+    await expect(page.locator('.export-preview')).toContainText('예산 20.05 USD');
+    await snap('export-budget');
+    const budgetOnly = JSON.parse(await downloadLedger(page,'json'));
+    expect(budgetOnly.currencies).toEqual([{currency:'USD',budget:'20.05',total:'0',expenses:[],settlements:[],balances:[]}]);
     await page.locator('.codes [data-id=KRW]').click();
     await expect(budget).toContainText('124% 사용');
     await snap('over');

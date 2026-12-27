@@ -37,6 +37,7 @@ final class StaticAssets {
             case "/export.css" -> "static/export.css";
             case "/expenses.css" -> "static/expenses.css";
             case "/export.js" -> "static/export.js";
+            case "/expense-export.js" -> "static/expense-export.js";
             case "/expenses.js" -> "static/expenses.js";
             case "/atlas.html" -> "static/atlas.html";
             case "/atlas.css" -> "static/atlas.css";

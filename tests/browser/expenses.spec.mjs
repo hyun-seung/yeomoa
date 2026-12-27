@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { test, expect } from '@playwright/test';
 import { exerciseReminders } from './reminder-helpers.mjs';
 import { exerciseMemberExit, exerciseAlerts } from './member-helpers.mjs';
+import { checkExportGuards, downloadLedger } from './expense-export-helpers.mjs';
 
 test('여행 경비 공유, 응답 유실과 충돌, 통화별 부분 정산, 관리자 인계와 탈퇴', async ({page,context,baseURL,playwright,browser}, info) => {
   test.setTimeout(90000);
@@ -173,6 +174,16 @@ test('여행 경비 공유, 응답 유실과 충돌, 통화별 부분 정산, �
       await expect(read.locator('[data-act=add],[data-act=edit],[data-act=pay],[data-act=undo],[data-act=delete]')).toHaveCount(0);
 
       const before = await ledger();
+      await test.step('열람자 정산 파일과 권한·변경·취소 확인', async ()=>{
+        await read.locator('[data-act=export]').click();
+        const report=JSON.parse(await downloadLedger(read,'json'));
+        const won=report.currencies.find(c=>c.currency==='KRW');
+        expect(won.settlements.map(t=>t.amount)).toEqual(before.settlements.filter(t=>t.currency==='KRW').map(t=>t.amount));
+        expect(won.settlements.length).toBeGreaterThan(0);
+        expect(won.balances.map(b=>b.net)).toEqual(before.summary.find(c=>c.currency==='KRW').balances.map(b=>b.net));
+        await checkExportGuards(read,base);
+        expect((await ledger()).version).toBe(before.version);
+      });
       // Reuse the same synthetic group. Transfer without withdrawal, then return control.
       await page.goto('/#trip/'+trip.id+'/home');
       const action = name=>page.locator(`[data-action="${name}"]:visible`).first().click();

@@ -1,5 +1,6 @@
 import {expect} from '@playwright/test';
 import {join} from 'node:path';
+import {downloadLedger} from './expense-export-helpers.mjs';
 
 // Reuse the authenticated places test context to stay within the sign-up limit.
 export async function exerciseToday(context, owner, info, apiPrefix='/api') {
@@ -15,7 +16,9 @@ export async function exerciseToday(context, owner, info, apiPrefix='/api') {
     const {trip}=await owner(apiPrefix+'/trips',{name:'도쿄 봄 여행',destination:'일본 · 도쿄',startDate:'2030-03-25',endDate:'2030-03-28'});
     const base=apiPrefix+'/trips/'+trip.id, home='/#trip/'+trip.id+'/home';
     const {place}=await owner(base+'/places',{name:'구라마에 커피',address:'도쿄 구라마에',category:'cafe'});
-    const {reservation}=await owner(base+'/reservations',{title:'도쿄 타워',type:'tour',cancelByLocal:'2030-03-18T18:00',cancelByZone:'Asia/Tokyo',startLocal:day+'T18:30',startZone:'Asia/Tokyo'});
+    const {reservation}=await owner(base+'/reservations',{title:'삿포로행 항공편',type:'flight',
+      cancelByLocal:'2030-03-18T18:00',cancelByZone:'Asia/Tokyo',
+      startLocal:day+'T18:30',startZone:'Asia/Tokyo',endLocal:day+'T19:50',endZone:'Asia/Tokyo'});
     for (const [i,[title,localTime]] of [['센소지','09:00'],['구라마에 커피','11:30'],['시장 점심','13:00'],['강변 산책','15:00'],['기념품 고르기',null]].entries()) {
       await owner(base+'/itinerary',{day,title,localTime,zone:localTime?'Asia/Tokyo':null,placeId:i===1?place.id:null,version:i+1});
     }
@@ -37,7 +40,7 @@ export async function exerciseToday(context, owner, info, apiPrefix='/api') {
     await page.clock.pauseAt(new Date(before));
     await page.goto(home);
     const cutoff=page.locator('.cancel-cutoff');
-    await expect(cutoff).toContainText('도쿄 타워');
+    await expect(cutoff).toContainText('삿포로행 항공편');
     await expect(page.locator('#content')).not.toHaveAttribute('aria-busy','true');
     await cutoff.focus();
     await page.clock.fastForward(2*60000);
@@ -169,7 +172,19 @@ export async function exerciseToday(context, owner, info, apiPrefix='/api') {
     await outside.focus();
     await wakeAt(40);
     await expect(outside).toBeFocused();
-    await panel.locator('.today-row').filter({hasText:'도쿄 타워'}).click();
+    // The same booking opens from both ends. Keep the arrival selected as
+    // the five visible rows shift forward after lunch.
+    await wakeAt(41);
+    const flight=panel.locator(`.today-row[href="#trip/${trip.id}/bookings/${reservation.id}"]`);
+    const arrival=flight.filter({hasText:'도착'});
+    await expect(flight).toHaveCount(2);
+    await expect(flight.first()).toContainText('출발');
+    await arrival.focus();
+    await wakeAt(131);
+    await expect(panel.locator('.is-next')).toContainText('강변 산책');
+    await expect(flight).toHaveCount(2);
+    await expect(arrival).toBeFocused();
+    await page.keyboard.press('Enter');
     await expect(page).toHaveURL(new RegExp('/bookings/'+reservation.id+'$'));
     await page.clock.fastForward(24*3600000);
     await page.goto(home);
@@ -183,6 +198,10 @@ export async function exerciseToday(context, owner, info, apiPrefix='/api') {
     await capture('-after');
     await page.getByRole('link',{name:'동행 정산 전체 보기'}).click();
     await expect(page.locator('[data-act=balance]')).toHaveClass(/selected/);
+    await page.locator('[data-act=export]').click();
+    const csv=await downloadLedger(page,'csv');
+    expect(csv).toContain('"JPY","예산","120000"');
+    expect(csv).toContain('"JPY","지출","73800"');
     // A retryable outage keeps the rest of the summary. A denied collection clears it.
     await page.route(base+'/expenses',route=>route.fulfill({status:503,json:{}}),{times:1});
     await page.goto(home);

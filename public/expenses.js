@@ -1,6 +1,7 @@
 (() => {
   'use strict';
   const { icon, esc, localToday, prettyDate, money, direction, budgetUsage, memberNames } = YeomoaPresentation;
+  const exporter = globalThis.YeomoaExpenseExport;
   const book = document.querySelector('#book');
   const notice = document.querySelector('#notice');
   const dialog = document.querySelector('dialog');
@@ -99,7 +100,7 @@
 
   function render() {
     names = memberNames(data.members,session.user.id);
-    const codes = [...new Set([...data.summary.map(s=>s.currency), ...Object.keys(data.budgets || {})])].sort();
+    const codes = exporter.codes(data);
     if (!codes.includes(currency)) currency = codes[0] || 'KRW';
     summary = data.summary.find(s=>s.currency===currency);
     const mine = summary?.balances.find(b => b.userId === session.user.id);
@@ -109,7 +110,9 @@
       ${button('refresh','새로고침','subtle')}
       ${writable()?button('add',icon('plus')+'지출 추가','primary'):'<span class="badge">열람 전용</span>'}
     </div>
-    ${codes.length>1?`<div class="row codes">${codes.map(c=>button('currency',c,c===currency?'selected':'',c)).join('')}<small>통화별로 정산해요</small></div>`:''}
+    ${codes.length?`<div class="row codes">
+      ${codes.length>1?codes.map(c=>button('currency',c,c===currency?'selected':'',c)).join('')+'<small>통화별로 정산해요</small>':''}
+      ${button('export',icon('download')+'내보내기','subtle')}</div>`:''}
     <section class="ticket">
       <div><small>총 지출 · ${items.length}건</small><strong>${amount(summary?.total || '0')}</strong></div>
       <div class="stub"><div><small>내 부담액</small><b>${amount(mine?.share || '0')}</b></div>
@@ -121,14 +124,17 @@
       <section class="panel ${tab==='list'?'':'fold'}"><h2>지출 내역</h2>${spending(items)}</section>
       <section class="panel ${tab==='balance'?'':'fold'}"><h2>동행자 정산</h2>${settlement()}</section>
     </div>`;
-    for (const el of book.querySelectorAll('.codes button,.tabs button')) el.setAttribute('aria-pressed',el.classList.contains('selected'));
+    for (const el of book.querySelectorAll('[data-act=currency],.tabs button')) el.setAttribute('aria-pressed',el.classList.contains('selected'));
   }
 
   async function request(url, init) {
     const response = await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(20000),...init});
-    const body = await response.json();
-    if (!response.ok) throw Object.assign(new Error(body.error?.message), {status:response.status,code:body.error?.code});
-    return body;
+    if (!response.ok) {
+      const body = await response.json().catch(()=>null);
+      throw Object.assign(new Error(body?.error?.message || '요청을 처리하지 못했어요.'),
+        {status:response.status,code:body?.error?.code});
+    }
+    return response.json();
   }
   function fail(error) {
     dialog.close();
@@ -160,6 +166,85 @@
       if (entry==='add' && writable()) openForm('add');
     } catch (error) { fail(error); }
     finally { busy = false; }
+  }
+
+  function exportPreview() {
+    const code = form.elements.scope.value;
+    const included = item => !code || item.currency===code;
+    const totals = exporter.codes(data).filter(c=>!code || c===code).map(c=>{
+      const spent = data.summary.find(s=>s.currency===c)?.total || '0';
+      const limit = data.budgets?.[c];
+      return `<div class="row"><span>${c} 지출</span><b>${amount(spent,c)}</b></div>
+        ${limit?`<small class="export-limit">예산 ${amount(limit,c)}</small>`:''}`;
+    });
+    form.querySelector('.export-preview').innerHTML = `<strong>${esc(data.trip.name)}</strong>
+      <small>지출 ${data.expenses.filter(included).length}건 · 송금 ${data.settlements.filter(included).length}건</small>
+      ${totals.join('')}`;
+  }
+
+  function openExport() {
+    const codes = exporter.codes(data);
+    draft = {act:'export'};
+    pending = null;
+    form.innerHTML = `<div class="row"><h2 id="heading">경비와 정산 내보내기</h2>${button('close','닫기','subtle')}</div>
+      <label>내보낼 통화<select name="scope">
+        ${codes.length>1?'<option value="">전체 통화</option>':''}
+        ${codes.map(c=>`<option>${c}</option>`).join('')}
+      </select></label>
+      <div class="export-preview" role="status"></div>
+      <fieldset><legend>파일 형식</legend><div class="modes export-modes">
+        <label><input type="radio" name="format" value="csv" checked><span>CSV · 엑셀용</span></label>
+        <label><input type="radio" name="format" value="json"><span>JSON · 보관용</span></label>
+      </div></fieldset>
+      <p class="hint">예산, 지출과 개인별 분담액, 기록한 송금과 정산 잔액을 담아요. 동행자 이름이 포함되니 공유할 때 주의해 주세요.</p>
+      <div class="warning" role="alert"></div>
+      <button type="submit" class="primary">${icon('download')}파일 다운로드</button>`;
+    exportPreview();
+    dialog.showModal();
+  }
+
+  async function downloadLedger(job,submit,warning) {
+    const code = form.elements.scope.value, format = form.elements.format.value;
+    const controls = form.querySelectorAll('select,input,button[type=submit]');
+    const controller = job.controller = new AbortController();
+    const active = () => dialog.open && draft===job && location.hash==='#trip/'+trip && !controller.signal.aborted;
+    const read = path => request(path,{signal:AbortSignal.any([controller.signal,AbortSignal.timeout(20000)])});
+    controls.forEach(el=>el.disabled=true);
+    warning.textContent='최신 내역을 확인하고 있어요.';
+    try {
+      const latest = await read(base+'/expenses');
+      if (!active()) return;
+      const actor = await read('/api/session');
+      if (!active()) return;
+      if (!actor.user) throw {status:401};
+      if (actor.user.id!==session.user.id || actor.csrf!==session.csrf) throw {status:403};
+      if (!actor.features?.expenses || latest.trip.id!==trip || !latest.members.some(m=>m.id===actor.user.id)) throw {status:403};
+      // A display name or membership may change without advancing the expense version.
+      const roster = ledger => JSON.stringify(ledger.members.map(m=>[m.id,m.displayName,m.role]));
+      if (latest.version!==data.version || latest.trip.name!==data.trip.name || roster(latest)!==roster(data)) {
+        dialog.close();
+        data = latest;
+        render();
+        notice.textContent='경비나 여행 정보가 바뀌었어요. 최신 내역을 확인한 뒤 다시 내보내 주세요.';
+        book.querySelector('[data-act=export]')?.focus();
+        return;
+      }
+      const snapshot = exporter.report(latest,code);
+      const file = exporter.file(snapshot,format,{categories,modes,direction});
+      const link = document.createElement('a');
+      link.download = 'Yeomoa-여행경비-'+(code || '전체')+'-'+localToday()+'.'+format;
+      link.href = URL.createObjectURL(file);
+      try { link.click(); }
+      finally { setTimeout(()=>URL.revokeObjectURL(link.href),30000); }
+      dialog.close();
+      notice.textContent='경비와 정산 파일 다운로드를 요청했어요.';
+    } catch (error) {
+      if (!active()) return;
+      if ([401,403,404].includes(error.status)) return fail(error);
+      warning.textContent='파일을 만들지 못했어요. 연결 상태를 확인하고 다시 시도해 주세요.';
+      controls.forEach(el=>el.disabled=false);
+      submit.focus();
+    }
   }
 
   function fields(e) {
@@ -322,6 +407,7 @@
     const warning = form.querySelector('.warning');
     const submit = form.querySelector('[type=submit]');
     if (submit.disabled) return;
+    if (draft.act==='export') return downloadLedger(draft,submit,warning);
     warning.textContent = '';
     try { pending ||= {...payload(), key:crypto.randomUUID()}; }
     catch (error) {
@@ -428,6 +514,7 @@
     preview();
   });
   form.addEventListener('change',event=>{
+    if (event.target.name==='scope') exportPreview();
     if (['senderId','recipientId'].includes(event.target.name)) {
       form.elements.amount.value = '';
       form.elements.amount.focus();
@@ -436,6 +523,7 @@
   dialog.addEventListener('cancel',event=>{ if (busy) event.preventDefault(); });
   dialog.addEventListener('close',()=>{
     if (dialog.open) return;
+    draft?.controller?.abort();
     const uncertain = !!pending;
     draft = pending = null;
     form.replaceChildren();
@@ -445,6 +533,7 @@
     const target=event.target.closest('[data-act]');
     if (!target || busy) return;
     const {act,id}=target.dataset;
+    if (act==='export') return openExport();
     if (act==='refresh') return load();
     if (act==='close') return dialog.close();
     if (act==='compare') return compare();

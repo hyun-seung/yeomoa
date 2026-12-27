@@ -38,7 +38,7 @@ test('게이트웨이의 요약 모듈과 API 경로', async ({ request }) => {
   expect((await head.body()).length).toBe(0);
   const source = await readFile(new URL('../../public/home.js', import.meta.url));
   expect((await home.body()).equals(source)).toBe(true);
-  for (const file of ['travel.css','travel.js']) {
+  for (const file of ['travel.css','travel.js','expense-export.js']) {
     const response = await request.get('/'+file);
     expect(response.status()).toBe(200);
     expect(await response.text()).toBe(await readFile(new URL('../../public/'+file, import.meta.url),'utf8'));
