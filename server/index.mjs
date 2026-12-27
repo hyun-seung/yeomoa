@@ -15,6 +15,7 @@ const staticFiles = new Map([
   ['/pending.js', ['public/pending.js', 'text/javascript; charset=utf-8']],
   ['/itinerary.js', ['public/itinerary.js', 'text/javascript; charset=utf-8']],
   ['/home.js', ['public/home.js', 'text/javascript; charset=utf-8']],
+  ['/travel.js', ['public/travel.js', 'text/javascript; charset=utf-8']],
   ['/dialogs.js', ['public/dialogs.js', 'text/javascript; charset=utf-8']],
   ['/history.js', ['public/history.js', 'text/javascript; charset=utf-8']],
   ['/invitations.js', ['public/invitations.js', 'text/javascript; charset=utf-8']],
@@ -32,6 +33,7 @@ const staticFiles = new Map([
   ['/app.css', ['public/app.css', 'text/css; charset=utf-8']],
   ['/collaboration.css', ['public/collaboration.css', 'text/css; charset=utf-8']],
   ['/planning.css', ['public/planning.css', 'text/css; charset=utf-8']],
+  ['/travel.css', ['public/travel.css', 'text/css; charset=utf-8']],
   ['/assets/brand/yeomoa-icon.png', ['assets/brand/yeomoa-icon.png', 'image/png']],
 ]);
 

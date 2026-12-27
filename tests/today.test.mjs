@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import '../public/maps.js';
 import '../public/presentation.js';
 import '../public/home.js';
+import '../public/travel.js';
 
 const {activeTripDay,dayEvents} = globalThis.YeomoaPresentation;
 const {uniqueInstant} = globalThis.YeomoaMaps;
@@ -83,4 +84,40 @@ test('요약은 여행 기간과 서버 지원 여부에 따라 필요한 목록
   assert.equal(home.events(plans).length,0);
   state.trip={startDate:'2000-02-28',endDate:'2000-02-29'};
   assert.deepEqual(home.begin(),[...base,'places']);
+});
+
+test('여행 중에는 경비를, 종료 후에는 내 방문 기록도 불러오고 계정과 여행을 구분한다',()=>{
+  const {localToday}=YeomoaPresentation;
+  const state={user:{id:'me'},trip:{id:'t'},expensesEnabled:true,atlasEnabled:true};
+  const home=createYeomoaHome({state});
+  const travel=createYeomoaTravel({state});
+  const base=['tasks','members','reservations'];
+  assert.deepEqual(home.begin(),base);
+  state.trip.startDate=state.trip.endDate=localToday();
+  assert.deepEqual(home.begin(),[...base,'expenses']);
+  state.trip.startDate=state.trip.endDate='2000-01-01';
+  assert.deepEqual(home.begin(),[...base,'expenses','visits']);
+  const mark={tripId:'t',visited:true,label:'센소지'};
+  const marks=[mark,{...mark,visited:false},{...mark,tripId:'other'}];
+  assert.throws(()=>travel.overview('visits',{userId:'other',marks}),/계정/);
+  assert.deepEqual(travel.overview('visits',{userId:'me',marks}).marks,[mark]);
+});
+
+test('요약에서 통화별 예산과 동명이인 정산을 구분하며 열람자는 지출을 추가하지 못한다',()=>{
+  const state={user:{id:'a'},trip:{id:'t'},resources:{}};
+  const travel=createYeomoaTravel({state,canWrite:()=>false,resourceMessage:()=>''});
+  state.resources.expenses=travel.overview('expenses',{
+    currencies:{JPY:0,USD:2}, budgets:{JPY:'100',USD:'1000.00'},
+    members:[{id:'a',displayName:'<수민>'},{id:'b',displayName:'<수민>'}],
+    summary:[{currency:'USD',total:'1000.01',balances:[{userId:'a',net:'-0.01'},{userId:'b',net:'0.01'}]}],
+    expenses:[{title:'상세 항목'}],
+  });
+  const html=travel.recap();
+  assert.match(html,/100% 초과/);
+  assert.match(html,/0 JPY/);
+  assert.match(html,/0.01 USD 보낼 돈/);
+  assert.match(html,/0.01 USD 받을 돈/);
+  assert.match(html,/&lt;수민&gt; · a \(나\)/);
+  assert.doesNotMatch(html,/지출 추가|<수민>|상세 항목/);
+  assert.ok(!Object.hasOwn(state.resources.expenses,'expenses'));
 });

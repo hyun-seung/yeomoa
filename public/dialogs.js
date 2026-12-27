@@ -20,6 +20,8 @@ globalThis.createYeomoaDialogs = function({
   }
   dialog.addEventListener('cancel', event => { if (dialog.querySelector('[data-busy="true"]')) event.preventDefault(); });
   dialog.addEventListener('close', () => {
+    // A quick-add link can reopen this dialog before the previous close event is delivered.
+    if (dialog.open) return;
     discardHistory();
     onClose();
     if (opener?.isConnected) opener.focus();

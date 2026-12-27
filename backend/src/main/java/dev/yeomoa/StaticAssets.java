@@ -16,12 +16,14 @@ final class StaticAssets {
             case "/app.css" -> "static/app.css";
             case "/collaboration.css" -> "static/collaboration.css";
             case "/planning.css" -> "static/planning.css";
+            case "/travel.css" -> "static/travel.css";
             case "/presentation.js" -> "static/presentation.js";
             case "/reminders.js" -> "static/reminders.js";
             case "/preparation.js" -> "static/preparation.js";
             case "/pending.js" -> "static/pending.js";
             case "/itinerary.js" -> "static/itinerary.js";
             case "/home.js" -> "static/home.js";
+            case "/travel.js" -> "static/travel.js";
             case "/dialogs.js" -> "static/dialogs.js";
             case "/history.js" -> "static/history.js";
             case "/invitations.js" -> "static/invitations.js";

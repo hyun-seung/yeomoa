@@ -3,13 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#09634f">
+  <meta name="theme-color" content="#f6f8f5">
   <meta name="description" content="여행·준비 체크리스트, 예약별 이미지·PDF, 공동 장소와 하루 일정을 관리합니다.">
   <title>Yeomoa · 여행 준비부터 일정까지</title>
   <link rel="icon" href="/assets/brand/yeomoa-icon.png">
   <link rel="stylesheet" href="app.css">
   <link rel="stylesheet" href="collaboration.css">
   <link rel="stylesheet" href="planning.css">
+  <link rel="stylesheet" href="travel.css">
   <!--maps-script-->
   <script src="presentation.js" defer></script>
   <script src="reminders.js" defer></script>
@@ -18,6 +19,7 @@
   <script src="itinerary.js" defer></script>
   <script src="places.js" defer></script>
   <script src="home.js" defer></script>
+  <script src="travel.js" defer></script>
   <script src="dialogs.js" defer></script>
   <script src="history.js" defer></script>
   <script src="invitations.js" defer></script>
@@ -33,10 +35,19 @@
     <div class="wrap top">
       <a class="logo" href="#trips" aria-label="Yeomoa · 내 여행"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="13" fill="currentColor"/><path d="M6.8 19 32 7.6l-8.2 25-5.7-10.2L28 12l-12.3 8.9Z" fill="white"/><path d="m17.8 24.5-3.3 6 .2-8.3Z" fill="#bdf0d9"/></svg><span>Yeomoa</span></a>
       <a class="switch" href="#trips"><span>내 여행</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></a>
-      <nav id="desktop-nav" aria-label="여행 메뉴"></nav>
+      <div class="header-space"></div>
       <button class="profile" type="button" data-action="account" aria-label="내 계정" hidden></button>
     </div>
   </header>
+  <div id="trip-head" class="wrap" hidden>
+    <div id="trip-ticket"></div>
+    <div class="trip-bar">
+      <nav id="desktop-nav" aria-label="여행 메뉴"></nav>
+      <button type="button" class="primary quick-add" data-action="quick-add" aria-label="빠른 추가" hidden>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg><span>빠른 추가</span>
+      </button>
+    </div>
+  </div>
   <aside id="reminders" class="wrap" aria-label="다가오는 일정" aria-live="polite" hidden></aside>
   <aside id="deadlines" class="wrap" aria-label="다가오는 마감" aria-live="polite" hidden></aside>
   <main id="content" class="wrap" tabindex="-1" aria-live="polite"><p role="status">화면을 불러오는 중이에요.</p></main>

@@ -10,7 +10,7 @@
 
 예약과 동행 화면을 분리한 버전을 배포하기 전에 `scripts/mac-mini/gateway.conf.in`을 기준으로 게이트웨이 허용 목록을 갱신한다. 새 경로는 `/dialogs.js`, `/history.js`, `/invitations.js`, `/members.js`, `/attachments.js`, `/reservations.js`다. API를 호출하는 파일은 게이트웨이에서 `/yeomoa/api/` 경로로 변환한다. `npm run test:gateway`는 초대 생성 → 변경 이력 열기 → 동행으로 복귀 → 초대 취소도 검사한다. 이번 화면 분리에 따른 DB·API 계약 변경은 없다.
 
-여행 요약 모듈을 포함한 버전을 배포할 때는 먼저 게이트웨이 허용 목록에 `/home.js`를 추가한다. 새 앱 적용 후 게이트웨이 경유로 해당 파일의 GET·HEAD 응답, JavaScript MIME과 패키지 원본 일치를 확인한다. 인증 후 요약과 준비 탭을 모두 열어 본다. 이 코드 분리에는 DB 변경이 없다.
+여행 요약 모듈을 포함한 버전을 배포할 때는 먼저 게이트웨이 허용 목록에 `/home.js`, `/travel.js`, `/travel.css`를 포함한다. 새 앱 적용 후 게이트웨이 경유로 각 파일의 응답, JavaScript·CSS MIME과 패키지 원본 일치를 확인한다. 인증 후 요약과 준비 탭을 모두 열고 빠른 추가에서 일정·경비·할 일 입력 화면이 열리는지 확인한다. 이 코드 분리에는 DB 변경이 없다.
 
 ## V16 내 템플릿 · 로컬
 

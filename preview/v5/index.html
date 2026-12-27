@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f7f8f5">
+<meta name="robots" content="noindex">
+<title>Yeomoa · 도쿄 봄 여행 · v0.5</title>
+<link rel="icon" href="../v3/icon.webp">
+<link rel="stylesheet" href="style.css">
+<script defer src="ui.js"></script>
+</head>
+<body>
+<a class="skip" href="#content">본문으로 이동</a>
+<header><div class="wrap mast">
+  <div class="identity">
+    <a class="logo" href="#home" aria-label="Yeomoa 요약">
+      <svg width="34" height="34" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="13" fill="currentColor"/><path d="M6.8 19 32 7.6l-8.2 25-5.7-10.2L28 12l-12.3 8.9Z" fill="white"/><path d="m17.8 24.5-3.3 6 .2-8.3Z" fill="#bdf0d9"/></svg>Yeomoa
+    </a>
+    <button data-do="trips">내 여행 <i data-icon="down"></i></button>
+  </div>
+  <div class="phases" role="group" aria-label="시안에서 여행 시점 바꾸기">
+    <button data-do="phase" data-id="0">여행 전</button>
+    <button data-do="phase" data-id="1">여행 중</button>
+    <button data-do="phase" data-id="2">여행 후</button>
+  </div>
+  <div class="tools"><button data-do="news" aria-label="알림"><i data-icon="bell"></i></button><button data-do="account" aria-label="지우 계정 메뉴"><span id="self"></span>지우 <i data-icon="down"></i></button></div>
+</div></header>
+<main class="wrap">
+  <section id="ticket" aria-label="여행 정보"></section>
+  <div class="bar"><nav aria-label="여행 메뉴"></nav><button class="fill quick" data-do="quick"><i data-icon="plus"></i>빠른 추가</button></div>
+  <div id="content" tabindex="-1"></div>
+  <footer><button data-do="about">Yeomoa v0.5 · 시안 안내</button><button data-do="reset"><i data-icon="reset"></i>시안 초기화</button></footer>
+</main>
+<dialog aria-labelledby="sheet-title"></dialog><div id="toast" role="status"></div>
+</body>
+</html>

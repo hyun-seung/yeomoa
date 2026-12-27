@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const { icon, esc, localToday, prettyDate } = YeomoaPresentation;
+  const { icon, esc, localToday, prettyDate, money, direction, budgetUsage, memberNames } = YeomoaPresentation;
   const book = document.querySelector('#book');
   const notice = document.querySelector('#notice');
   const dialog = document.querySelector('dialog');
@@ -13,26 +13,14 @@
   // Keep an acknowledged write visible until the ledger has been read successfully.
   let confirmedChange = '';
   let busy = false, tab = 'list';
-  const names = new Map();
+  let names;
   const who = id => esc(names.get(id) || '탈퇴한 동행 · ' + id.slice(0,6));
   const writable = () => data.trip.role !== 'viewer';
   const button = (act, text, cls = '', id = '') =>
     `<button type="button" data-act="${act}" data-id="${esc(id)}" class="${cls}">${text}</button>`;
-  function amount(value, code = currency) {
-    const [integer, fraction] = String(value).split('.');
-    return integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (fraction ? '.' + fraction : '') +
-      (code === 'KRW' ? '원' : ' ' + code);
-  }
+  const amount = (value, code = currency) => money(value,code);
   const modes = {equal:'균등 분담',weighted:'비율 분담',exact:'금액 직접 입력'};
-  function direction(b) {
-    if (!b || /^0(\.00)?$/.test(b.net)) return '정산 완료';
-    return b.net.startsWith('-') ? '보낼 돈' : '받을 돈';
-  }
-  function minor(value, code) {
-    const digits = data.currencies[code];
-    const [whole,fraction=''] = value.split('.');
-    return BigInt(whole+fraction.padEnd(digits,'0'));
-  }
+  const minor = (value, code) => YeomoaPresentation.minor(value,data.currencies[code]);
   function displayMinor(value,code) {
     const digits = data.currencies[code];
     const s = String(value).padStart(digits+1,'0');
@@ -54,10 +42,7 @@
       ${button('budget','예산 설정','light')}</section>` : '';
     const target = minor(limit,currency);
     const spent = minor(summary?.total || '0',currency);
-    const left = target - spent;
-    const tenths = spent*1000n/target;
-    const percent = tenths===0n && spent ? '0.1% 미만' : tenths===1000n && left<0n ? '100% 초과' :
-      `${tenths/10n}${tenths%10n ? '.'+tenths%10n : ''}% 사용`;
+    const {left, tenths, percent} = budgetUsage(spent,target);
     const status = left===0n ? '예산 전액 사용' : left>0n ? `남은 예산 ${displayMinor(left,currency)}` :
       `${displayMinor(-left,currency)} 초과`;
     return `<section class="budget ${left<0n?'over':''}" aria-label="여행 예산">
@@ -71,16 +56,6 @@
     return who(id) + (e.weights ? ` · 비율 ${esc(e.weights[id])}` : '');
   }
   const absolute = value => amount(value.replace(/^-/,''));
-  function showNames() {
-    names.clear();
-    const counts = new Map();
-    for (const {displayName} of data.members) counts.set(displayName, (counts.get(displayName) || 0) + 1);
-    for (const {id,displayName} of data.members) {
-      const suffix = counts.get(displayName) > 1 ? ' · ' + id.slice(0,6) : '';
-      names.set(id, displayName + suffix + (id === session.user.id ? ' (나)' : ''));
-    }
-  }
-
   const historicalNotice = '탈퇴한 동행이 포함된 지출은 수정할 수 없어요.';
   function hasDepartedMember(expense) {
     return !names.has(expense.payerId) || Object.keys(expense.shares).some(id=>!names.has(id));
@@ -123,7 +98,7 @@
   }
 
   function render() {
-    showNames();
+    names = memberNames(data.members,session.user.id);
     const codes = [...new Set([...data.summary.map(s=>s.currency), ...Object.keys(data.budgets || {})])].sort();
     if (!codes.includes(currency)) currency = codes[0] || 'KRW';
     summary = data.summary.find(s=>s.currency===currency);
@@ -176,9 +151,13 @@
       document.querySelector('#back').href = '/#trip/' + trip + '/home';
       document.querySelector('#back').textContent = '← 여행 요약';
       data = await request(base+'/expenses');
+      const entry = new URLSearchParams(location.search).get('open');
+      if (entry) history.replaceState(null,'',location.pathname+location.hash);
+      if (entry==='balance') tab='balance';
       render();
       notice.textContent = confirmedChange || message;
       confirmedChange = '';
+      if (entry==='add' && writable()) openForm('add');
     } catch (error) { fail(error); }
     finally { busy = false; }
   }

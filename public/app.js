@@ -3,7 +3,6 @@ const roleNames = {admin:'관리자', editor:'편집자', viewer:'열람자'};
 const bookingNames = {pending:'예약 대기',confirmed:'예약 확정',cancelled:'예약 취소'};
 
 const placeCategories = {food:'식당',cafe:'카페',stay:'숙소',sight:'볼거리',shopping:'쇼핑',other:'기타'};
-const navItems = [['home','요약'], ['prep','준비'], ['bookings','예약'], ['map','장소'], ['schedule','일정']];
 const content = document.querySelector('#content');
 const dialog = document.querySelector('#dialog');
 const state = {user:null, csrf:'', trips:[], trip:null, tasks:[], members:[], places:[], placesEnabled:false, completion:{done:0,total:0,percent:0}, resources:{}};
@@ -45,6 +44,9 @@ const button = (action, label, style='primary') => `<button type="button" class=
 const heading = (kicker, title, description, action='') => `<div class="page-heading"><div><span class="eyebrow">${kicker}</span><h1>${esc(title)}</h1><p>${esc(description)}</p></div>${action}</div>`;
 const empty = (title, description, action='') => `<div class="empty"><span class="empty-symbol">${icon('plane')}</span><h2>${esc(title)}</h2><p>${esc(description)}</p>${action}</div>`;
 
+// Only a trip-level collection denial establishes loss of access to the whole trip.
+const tripCollections = ['tasks','members','places','reservations','itinerary','expenses'];
+
 async function api(path, {method='GET', body, key, signal} = {}) {
   const identity=identityId, view=loadId;
   let response;
@@ -64,7 +66,7 @@ async function api(path, {method='GET', body, key, signal} = {}) {
     if (identity===identityId && view===loadId && state.trip && state.historyEnabled &&
         method==='GET' && [403,404].includes(response.status) &&
         currentRoute().tripId===state.trip.id &&
-        ['tasks','members','places','reservations','itinerary'].some(resource =>
+        tripCollections.some(resource =>
           path === `/api/trips/${state.trip.id}/${resource}`)) {
       historyAccessLost();
     }
@@ -179,13 +181,8 @@ function renderShell() {
   else if (alertTimer) {clearInterval(alertTimer);alertTimer=null;}
   document.title=`Yeomoa · ${trip ? ({home:'여행 요약',prep:'준비',bookings:'예약',map:'장소',schedule:'일정'}[screen] || trip.name) : '내 여행'}`;
   document.body.classList.toggle('trip-list-view', !trip);
-  const nav=trip ? navItems.map(([id,label]) => {
-    const supported=(id!=='map'||state.placesEnabled)&&(id!=='schedule'||state.itineraryEnabled);
-    return supported ? `<a class="nav-item" href="${tripHref(id)}" ${screen===id?'aria-current="page"':''}>${icon(id)}<span>${label}</span></a>` : `<button type="button" class="nav-item planned" disabled aria-label="${label} · 준비 중">${icon(id)}<span>${label}<small>준비 중</small></span></button>`;
-  }).join('') : '';
-  document.querySelector('#desktop-nav').innerHTML=nav;
-  document.querySelector('#mobile-nav').innerHTML=nav;
-  document.querySelector('#mobile-nav').hidden=!trip;
+  travel.navigation(screen);
+  document.querySelector('#trip-ticket').innerHTML=trip ? homeUI.ticket() : '';
   const profile=document.querySelector('[data-action="account"]');
   profile.hidden=!state.user;
   profile.setAttribute('aria-label', `${state.user?.displayName || ''} · 내 계정`);
@@ -194,7 +191,8 @@ function renderShell() {
   if(!offlineLink){offlineLink=document.createElement('a');offlineLink.id='save-offline-trip';offlineLink.className='secondary';profile.before(offlineLink);}
   offlineLink.hidden=!trip;
   offlineLink.href=trip?'/offline.html#save/'+trip.id:'/offline.html';
-  offlineLink.textContent='기기에 저장';
+  offlineLink.setAttribute('aria-label','기기에 저장');
+  offlineLink.innerHTML=icon('download')+'<span>기기에 저장</span>';
   renderAlerts();
   if (!trip) setReminders(null);
 }
@@ -498,7 +496,7 @@ const isTokyo=()=>/(^|[ ·,\/])(?:도쿄|Tokyo|東京)(?=$|[ ·,\/])/i.test(stat
 function resourceMessage(name,label) {
   const resource=state.resources[name];
   if(!resource || resource.status==='ready')return '';
-  return resource.status==='loading' ? `<p class="resource-status" role="status">${label} 불러오는 중이에요.</p>` : `<div class="resource-status resource-error" role="status"><p>${label}을 불러오지 못했어요. ${esc(resource.message)}</p><button type="button" class="text-link" data-action="retry-resource" data-resource="${name}">${label} 다시 불러오기 ${icon('arrow')}</button></div>`;
+  return resource.status==='loading' ? `<p class="resource-status" role="status">${label} 불러오는 중이에요.</p>` : `<div class="resource-status resource-error" role="status"><p>${label} 불러오기에 실패했어요. ${esc(resource.message)}</p><button type="button" class="text-link" data-action="retry-resource" data-resource="${name}">${label} 다시 불러오기 ${icon('arrow')}</button></div>`;
 }
 
 function placeArt(place) {
@@ -508,6 +506,7 @@ function placeArt(place) {
   return i===undefined?`<span class="art generic-art" aria-hidden="true">${icon(place.category)}</span>`:`<span class="art" aria-hidden="true"><span class="photo" style="background-position:${i%4*100/3}% ${i<4?0:100}%"></span></span>`;
 }
 function renderTrip() {
+  document.querySelector('#trip-ticket').innerHTML=homeUI.ticket();
   const prep=currentRoute().screen==='prep';
   const tasks=prep?state.tasks.filter(t=>filter==='all'||t.status===filter):state.tasks.slice(0,5);
   const ready=state.resources.tasks?.status==='ready';
@@ -566,7 +565,11 @@ const featureActions = {
   ...members.actions, ...invitations.actions, ...historyUI.actions, ...attachments.actions,
 };
 
+const travel = globalThis.createYeomoaTravel({
+  state, tripHref, canWrite, button, showDialog, resourceMessage, placeArt,
+});
 const homeUI = globalThis.createYeomoaHome({
+  travel,
   state, content, dialog, currentRoute, reload:loadView, canWrite, tripHref, tripTools, resourceMessage,
   isTokyo, placeArt, placeCategories, bookingNames, bookingRow: reservations.bookingRow, empty, button,
 });
@@ -673,18 +676,19 @@ async function savePlace(form,operation) {
   }
 }
 
-const resourcePaths={tasks:'/tasks',members:'/members',reservations:'/reservations',places:'/places',itinerary:'/itinerary'};
 async function loadResource(name,view=loadId,identity=identityId) {
   const tripId=state.trip?.id;
-  if(!tripId)return;
+  if(!tripId || (name!=='visits' && !tripCollections.includes(name)))return;
   if(state.resources[name]?.status!=='loading') {
     state.resources[name]={status:'loading'};
     if(['home','prep'].includes(currentRoute().screen))renderTrip();
   }
   try {
-    const data=await api(`/api/trips/${tripId}${resourcePaths[name]}`);
+    const data=await api(name==='visits' ? '/api/atlas' : `/api/trips/${tripId}/${name}`);
     if(view!==loadId||identity!==identityId||state.trip?.id!==tripId)return;
-    if(name==='itinerary') {
+    if(name==='expenses' || name==='visits') {
+      state.resources[name]=travel.overview(name,data);
+    } else if(name==='itinerary') {
       state.resources.itinerary={status:'ready',events:homeUI.events(data)};
     } else {
       state[name]=data[name];
@@ -698,7 +702,7 @@ async function loadResource(name,view=loadId,identity=identityId) {
   } catch(error) {
     if(view!==loadId||identity!==identityId||state.trip?.id!==tripId)return;
     if(error.code==='AUTH_EXPIRED'){expired(error);return;}
-    if(name!=='itinerary')state[name]=[];
+    if(!['itinerary','expenses','visits'].includes(name))state[name]=[];
     state.resources[name]={status:'error',message:error.message};
   }
   if(view===loadId&&identity===identityId&&state.trip?.id===tripId&&['home','prep'].includes(currentRoute().screen))renderTrip();
@@ -730,14 +734,15 @@ async function loadView(focus=false) {
         names.forEach(name=>state.resources[name]={status:'loading'});renderTrip();
         await Promise.all(names.map(name=>loadResource(name,id,identity)));
         if (route.screen==='home' && current()) homeUI.tick();
-        if (route.taskId && current()) requestAnimationFrame(()=>{
+        if (route.taskId && route.taskId!=='new' && current()) requestAnimationFrame(()=>{
           if (current()) document.getElementById('task-'+route.taskId)?.focus();
         });
       } else if(route.screen==='schedule'&&state.itineraryEnabled) {
         const [plans,places]=await Promise.all([api(path+'/itinerary'),state.placesEnabled?api(path+'/places'):Promise.resolve({places:[]})]);
         if(!current())return;state.itinerary=plans;state.places=places.places;itineraryUI.chooseInitialDay();
         const requested=plans.entries.find(row=>row.id===route.entryId);
-        if(requested)itineraryUI.day=requested.day;
+        if (route.entryId==='new' && YeomoaPresentation.activeTripDay(state.trip,localToday())) itineraryUI.day=localToday();
+        else if(requested)itineraryUI.day=requested.day;
         else if (isCalendarDay(route.entryId)) itineraryUI.day=route.entryId;
         itineraryUI.renderSchedule();if(requested)requestAnimationFrame(()=>{if(current())document.getElementById('plan-'+requested.id)?.focus();});
       } else if(route.screen==='schedule')content.innerHTML=empty('이 서버는 일정 저장을 지원하지 않아요.','일정 기능을 지원하는 Spring 버전에서 사용할 수 있어요.');
@@ -758,6 +763,11 @@ async function loadView(focus=false) {
       } else content.innerHTML=empty('이 서버는 장소 저장을 지원하지 않아요.','장소 기능은 Spring 버전에서 사용할 수 있어요.');
     }
     if(current()){renderShell();if(focus){content.focus({preventScroll:true});window.scrollTo({top:0,behavior:'instant'});}}
+    if (current() && (route.entryId==='new' || route.taskId==='new')) {
+      history.replaceState(null,'',tripHref(route.screen));
+      if (canWrite() && route.entryId && state.itinerary) await itineraryUI.act('add-plan');
+      if (canWrite() && route.taskId && state.resources.members?.status==='ready') showTaskForm();
+    }
   } catch(error) {
     if(!current())return;
     if (route.reservationId && state.trip && [403,404].includes(error.status)) {
@@ -877,7 +887,7 @@ function applyTripRole(role) {
   else if(route.screen==='map' && state.placesEnabled)renderPlaces();
   else if(route.screen==='schedule' && state.itinerary)itineraryUI.renderSchedule();
   if(dialog.open) {
-    if (members.active || invitations.active || historyUI.active) {historyUI.discard();dialog.close();toast('현재 권한을 새로 확인했어요.');}
+    if (members.active || invitations.active || historyUI.active || dialog.querySelector('.quick-menu')) {historyUI.discard();dialog.close();toast('현재 권한을 새로 확인했어요.');}
     else {
       dialog.querySelectorAll('form').forEach(syncRoleForm);
       const error=dialog.querySelector('.form-error');
@@ -1067,6 +1077,7 @@ document.addEventListener('change', event => {
   fields.querySelectorAll('input').forEach(input => { input.disabled = event.target.checked; input.required = !event.target.checked; });
 });
 document.addEventListener('click', async event => {
+  if (event.target.closest('.travel-menu a')?.hash===location.hash) closeDialog();
   if (event.target.closest('.reminder-link')?.hash === location.hash && !event.ctrlKey && !event.metaKey) {
     event.preventDefault();
     await loadView(true);
@@ -1098,6 +1109,8 @@ document.addEventListener('click', async event => {
   if (action === 'close') closeDialog();
   if (action === 'retry') void loadView(true);
   if (action === 'auth-switch') { authMode = authMode === 'login' ? 'register' : 'login'; authNotice = ''; renderAuth(); content.querySelector('input')?.focus(); }
+  if (action === 'quick-add' && canWrite()) travel.quick();
+  if (action === 'more' && state.trip) travel.more();
   if (action === 'create-trip') showTripForm();
   if (action === 'edit-trip' && canWrite()) showTripForm(true);
   if (action === 'task-templates') showTaskTemplates();
@@ -1109,7 +1122,7 @@ document.addEventListener('click', async event => {
   }
   if (action === 'account' && state.user) accountMenu();
 
-  if(action==='retry-resource' && Object.hasOwn(resourcePaths,target.dataset.resource)) {
+  if(action==='retry-resource') {
     const view=loadId,identity=identityId;
     await loadResource(target.dataset.resource);
     if(view===loadId&&identity===identityId)content.focus({preventScroll:true});

@@ -13,7 +13,14 @@ test('계정 관리, 여행 생성·복제·보관·삭제, 준비와 예약·�
   const action = name => page.locator(`[data-action="${name}"]:visible`).first().click();
   const fill = (name, value) => page.locator(`form:visible [name="${name}"]`).fill(value);
   const save = () => page.locator('dialog form button[type="submit"].primary').click();
-  const tab = name => page.locator(`nav:visible a[href$="/${name}"]`).click();
+  const tab = async name => {
+    const more = page.locator('#mobile-nav [data-action="more"]');
+    if (name==='prep' && await more.isVisible()) {
+      await more.click();
+      return page.locator('dialog[open] a[href$="/prep"]').click();
+    }
+    return page.locator(`nav:visible a[href$="/${name}"]`).click();
+  };
 
   await page.goto('/');
   await action('auth-switch');

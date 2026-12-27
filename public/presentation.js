@@ -2,6 +2,10 @@
 (() => {
   'use strict';
   const paths = {
+    download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
+    wallet: '<path d="M20 8V5H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h16V9H5a2 2 0 0 1 0-4m16 7h-5v5h5"/>',
+    more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+    go: '<path d="m3 10 18-7-7 18-3-8-8-3Z" fill="currentColor"/>',
     bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21a3 3 0 0 0 4 0"/>',
     home: '<path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/>',
     prep: '<path d="M9 4H6a2 2 0 0 0-2 2v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V6a2 2 0 0 0-2-2h-3M9 3h6v4H9zM8.5 14l2.5 2.5 5-5"/>',
@@ -213,12 +217,44 @@
     return prettyDate(day)+' 마감';
   }
 
+  function money(value, code) {
+    const [integer, fraction] = String(value).split('.');
+    return integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (fraction ? '.' + fraction : '') +
+      (code === 'KRW' ? '원' : ' ' + code);
+  }
+  function direction(b) {
+    if (!b || /^0(\.00)?$/.test(b.net)) return '정산 완료';
+    return b.net.startsWith('-') ? '보낼 돈' : '받을 돈';
+  }
+  function minor(value, digits) {
+    const [whole,fraction=''] = value.split('.');
+    return BigInt(whole+fraction.padEnd(digits,'0'));
+  }
+  function budgetUsage(spent, target) {
+    const left = target - spent;
+    const tenths = spent*1000n/target;
+    const percent = tenths===0n && spent ? '0.1% 미만' : tenths===1000n && left<0n ? '100% 초과' :
+      `${tenths/10n}${tenths%10n ? '.'+tenths%10n : ''}% 사용`;
+    return {left, tenths, percent};
+  }
+  function memberNames(members, userId) {
+    const names = new Map();
+    const counts = new Map();
+    for (const {displayName} of members) counts.set(displayName, (counts.get(displayName) || 0) + 1);
+    for (const {id,displayName} of members) {
+      const suffix = counts.get(displayName) > 1 ? ' · ' + id.slice(0,6) : '';
+      names.set(id, displayName + suffix + (id === userId ? ' (나)' : ''));
+    }
+    return names;
+  }
+
   globalThis.YeomoaPresentation = Object.freeze({
     icon,
     esc,
     departure,
     localToday,
     shiftDay,
+    money, minor, budgetUsage, memberNames, direction,
     taskDueLabel,
     prettyDate,
     tripDates,

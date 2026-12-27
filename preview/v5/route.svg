@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="540" height="218" viewBox="0 0 540 218" preserveAspectRatio="none">
+<defs>
+  <pattern id="town" width="121" height="84" patternUnits="userSpaceOnUse" patternTransform="rotate(-21)">
+    <rect width="121" height="84" fill="#fffefa"/>
+    <path fill="#eeeae0" d="M2 2h26v30H2zM31 2h35v16H31zM31 20h35v12H31zM69 2h19v30H69zM91 2h28v30H91zM2 36h45v23H2zM2 62h45v20H2zM51 36h20v46H51zM74 36h45v15H74zM74 54h23v28H74zM100 54h19v28h-19z"/>
+    <path fill="#f7f4ec" d="M5 6h12v22H5zM76 38h40v9H76zM20 67h22v10H20zM57 42h10v13H57zM104 15h10v14h-10z"/>
+  </pattern>
+  <pattern id="other" href="#town" patternTransform="rotate(18)"/>
+  <path id="stream" d="M431 -40C345 8 440 93 327 137S243 182 221 260"/>
+  <path id="roads" d="M-20 121L308 -4L449 39L560 12M35 -20L122 235M117 -12L208 230M240 -16L285 96L396 138L544 190M-5 199L353 59L560 125M494 -12L414 234M308 -24L378 150L349 234M-8 22L120 74L139 132L-12 190"/>
+</defs>
+<rect width="540" height="218" fill="url(#town)"/>
+<path d="M425 0H540V218H220L264 160L373 99Z" fill="url(#other)"/>
+<path d="M-3 -2H82L101 36L38 62L-3 43ZM84 136L118 122L135 165L99 179ZM283 8L329 -8L353 49L304 65ZM461 165L528 188L507 228L438 224ZM4 202L60 181L77 224H0Z" fill="#cce5c6"/>
+<path d="M13 33L69 11L79 30L56 39M318 53L306 18L332 7M465 216L475 184L511 197" fill="none" stroke="#f3f7dc" stroke-width="4"/>
+<g fill="none">
+  <use href="#stream" stroke="#bce3ce" stroke-width="57"/><use href="#stream" stroke="#9fd9ed" stroke-width="43"/>
+  <use href="#roads" stroke="#e1ded6" stroke-width="11"/><use href="#roads" stroke="white" stroke-width="9"/>
+  <path d="M-5 199L353 59L560 125M117 -12L208 230M494 -12L414 234" stroke="#f8d9a2" stroke-width="5"/>
+  <path d="M19 -12L64 110L-9 138M399 222L437 119L521 65L563 46" stroke="white" stroke-width="7"/>
+  <path d="M19 -12L64 110L-9 138M399 222L437 119L521 65L563 46" stroke="#bdbdc0" stroke-width="2.5" stroke-dasharray="5 3"/>
+</g>
+</svg>

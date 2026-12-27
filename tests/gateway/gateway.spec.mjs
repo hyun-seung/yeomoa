@@ -11,8 +11,8 @@ async function register(context, baseURL) {
   const session = await api.get(prefix + '/session');
   expect(session.status()).toBe(200);
   let { csrf } = await session.json();
-  async function post(path, data) {
-    const response = await api.post(path, {
+  async function post(path, data, method='POST') {
+    const response = await api.fetch(path, {method,
       data, headers: { Origin: baseURL, 'X-CSRF-Token': csrf, 'Idempotency-Key': randomUUID() }
     });
     expect(response.ok(), path + ' returned ' + response.status()).toBe(true);
@@ -38,6 +38,11 @@ test('게이트웨이의 요약 모듈과 API 경로', async ({ request }) => {
   expect((await head.body()).length).toBe(0);
   const source = await readFile(new URL('../../public/home.js', import.meta.url));
   expect((await home.body()).equals(source)).toBe(true);
+  for (const file of ['travel.css','travel.js']) {
+    const response = await request.get('/'+file);
+    expect(response.status()).toBe(200);
+    expect(await response.text()).toBe(await readFile(new URL('../../public/'+file, import.meta.url),'utf8'));
+  }
   const dialogs = await request.get('/dialogs.js');
   expect(dialogs.status()).toBe(200);
   expect(await dialogs.text()).toBe(await readFile(new URL('../../public/dialogs.js', import.meta.url), 'utf8'));

@@ -4,6 +4,7 @@
 
 `public/app.js`에서 세션과 현재 여행, 권한 변경, 화면 전환을 관리한다. 아래 파일은 `public/index.html`에서 `app.js`보다 먼저 불러온다. 동행·초대·이력·첨부파일 버튼의 처리 함수는 해당 모듈의 `actions`에 등록하고 `app.js`의 `featureActions`에서 연결한다.
 
+- `home.js`는 기기 날짜에 따라 요약에 필요한 목록을 선택하고 티켓·오늘 일정·준비·예약을 표시한다. `travel.js`는 여행 메뉴와 빠른 추가, 방문 기록·경비·정산 카드를, `travel.css`는 해당 화면의 반응형 배치를 맡는다. 통화 표시·예산 사용률·정산 방향은 `presentation.js`에서 `expenses.js`와 공유한다.
 - `reservations.js`는 예약 목록·상세·입력과 충돌 시 최신 값 표시를, `attachments.js`는 첨부파일과 업로드 재시도 대기열을 맡는다. 열람자로 변경되면 전송을 멈추고 재시도 키는 보존한다.
 - `members.js`는 동행자와 권한·인계·탈퇴를, `invitations.js`는 초대 링크 생성·참여·취소를 맡는다. `history.js`는 변경 이력과 읽음 상태를 관리한다.
 - `dialogs.js`는 대화상자 열기·닫기, 포커스 복귀, 저장 중 상태와 권한에 따른 입력 제한을 관리한다.
@@ -18,7 +19,7 @@
 - `ExpenseRoutes`는 경비·정산·예산의 경로와 HTTP 메서드를 검사한다. `ExpenseService`가 금액, 분담, 정산 조건과 여행별 버전을 확인하고 저장한다.
 - 준비·일정·장소·예약은 각각 `PreparationRoutes`, `ItineraryRoutes`, `PlaceRoutes`, `ReservationRoutes`에서 처리한다. 나머지는 `TripRoutes`에서 여행 관리·방문 지도·변경 이력 경로를 확인한다.
 
-JSON 변경 요청은 `ApiRequests.mutate`에서 원본 경로·메서드·본문과 재시도 키를 `MutationService`로 전달한다. 권한 확인이 필요한 경우 재시도 응답을 반환하기 전에도 트랜잭션 안에서 검사한다. 첨부파일 전송은 기존 전용 처리 경로를 유지한다. `RouteContractTest`에서 권한 검사 순서, 지원하지 않는 요청, 초대 재시도 응답을 확인할 수 있다.
+멱등 키를 사용하는 JSON 변경 요청은 `ApiRequests.mutate`에서 원본 경로·메서드·본문과 재시도 키를 `MutationService`로 전달한다. 권한 확인이 필요한 경우 재시도 응답을 반환하기 전에도 트랜잭션 안에서 검사한다. 첨부파일 전송은 기존 전용 처리 경로를 유지한다. `RouteContractTest`에서 권한 검사 순서, 지원하지 않는 요청, 초대 재시도 응답을 확인할 수 있다.
 
 ## 로컬 기능
 

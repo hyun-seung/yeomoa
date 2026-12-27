@@ -13,7 +13,7 @@ import {createApp} from '../server/index.mjs';
 import {digest} from '../server/security.mjs';
 
 const presentation = await readFile(new URL('../public/presentation.js', import.meta.url), 'utf8');
-const scripts = ['reminders.js', 'preparation.js', 'pending.js', 'itinerary.js', 'places.js', 'home.js', 'dialogs.js', 'history.js', 'invitations.js', 'members.js', 'attachments.js', 'reservations.js', 'app.js'];
+const scripts = ['reminders.js', 'preparation.js', 'pending.js', 'itinerary.js', 'places.js', 'home.js', 'travel.js', 'dialogs.js', 'history.js', 'invitations.js', 'members.js', 'attachments.js', 'reservations.js', 'app.js'];
 const sources = await Promise.all(scripts.map(name => readFile(new URL('../public/'+name, import.meta.url), 'utf8')));
 const client = [presentation, ...sources].join('\n');
 
@@ -299,7 +299,7 @@ test('allowlisted static paths, traversal protection, security headers and reque
   const html = await index.text();
   assert.match(html,/Yeomoa/);
   assert.match(html, /src="presentation\.js"[^]*src="app\.js"/);
-  for (const name of [...scripts, 'collaboration.css', 'planning.css']) {
+  for (const name of [...scripts, 'collaboration.css', 'planning.css', 'travel.css']) {
     const path = '/' + name;
     assert.ok(html.includes('"'+name+'"'));
     const response = await fetch(f.origin+path);
@@ -537,15 +537,15 @@ test('a denied trip collection clears access through the gateway, a missing item
   const [,local,proxied] = gateway.match(/sub_filter '(\/api\/)' '([^']+)'/);
   for (const prefix of [local,proxied]) {
     const stub = {addEventListener(){}};
-    let lost = 0;
+    let lost = 0, status = 404;
     const request = runInNewContext(client.replace('void start();','').replaceAll(local,prefix)+`
       state.trip={id:'t',role:'editor'};
       state.historyEnabled=true;
       historyAccessLost=onLost;
       api
     `, {window:stub,document:{...stub,querySelector:()=>stub},location:{hash:'#trip/t/map'},
-      onLost:()=>lost++,fetch:async()=>({ok:false,status:404,json:async()=>({error:{code:'NOT_FOUND'}})})});
-    for (const path of ['other/places','t/places/p','t/itinerary/i']) {
+      onLost:()=>lost++,fetch:async()=>({ok:false,status,json:async()=>({error:{}})})});
+    for (const path of ['other/places','t/places/p','t/itinerary/i','other/expenses','t/expenses/entry']) {
       await assert.rejects(request(prefix+'trips/'+path),{status:404});
     }
     assert.equal(lost,0);
@@ -553,6 +553,15 @@ test('a denied trip collection clears access through the gateway, a missing item
       await assert.rejects(request(prefix+'trips/'+path),{status:404});
     }
     assert.equal(lost,2);
+    const expenses = prefix+'trips/t/expenses';
+    status = 503;
+    await assert.rejects(request(expenses),{status});
+    assert.equal(lost,2);
+    for (status of [403,404]) {
+      const previous = lost;
+      await assert.rejects(request(expenses),{status});
+      assert.equal(lost,previous+1,`${expenses} · ${status}`);
+    }
   }
 });
 
@@ -563,7 +572,7 @@ async function attachmentRoleFixture() {
   const error={}, list={contains:()=>false};
   const form={id:'file-delete-form',isConnected:true,dataset:{tripId:'t',reservationId:'r',fileId:'f',version:'1'},
     setAttribute(){},querySelectorAll:()=>[submit],querySelector:s=>s==='.form-error'?error:submit};
-  const dialog={open:false,addEventListener(){},querySelectorAll:()=>[form],querySelector:()=>error};
+  const dialog={open:false,addEventListener(){},querySelectorAll:()=>[form],querySelector:s=>s==='.form-error'?error:null};
   const ctx={role:'viewer',deletes:0,posts:0};
   const saved=new Map();
   const sessionStorage={
