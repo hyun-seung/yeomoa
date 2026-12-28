@@ -1,5 +1,9 @@
 # Spring/PostgreSQL 운영
 
+## V7 → V16 배포 전 예행검사
+
+`npm run test:upgrade`로 합성 V7 데이터의 V16 전환, V12 실패 후 재개, V7/V16 archive 복원과 실제 Spring 시작·PDF 다운로드를 검사한다. 전체 자동 검증에도 포함한다. 실제 운영 반영은 보류 중이며, 대상·설정 보존과 실제 전환 때 남은 일은 [운영 반영 준비](release-readiness.md)를 따른다.
+
 ## 배포 전 게이트웨이 검사
 
 저장소 루트에서 `npm run test:gateway`를 실행한다. 새 PostgreSQL과 Spring 패키지를 전용 Docker 네트워크에 두고 임시 HTTPS 포트만 127.0.0.1에 연다. 테스트용 Nginx가 Tailscale Serve의 TLS 종료와 계정 헤더 전달을 대신한다. 실제 게이트웨이 템플릿에서 호스트와 계정은 테스트 값으로 채운다. 운영 설정, 인증서, 데이터는 읽지 않는다.

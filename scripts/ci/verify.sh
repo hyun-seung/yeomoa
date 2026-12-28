@@ -94,7 +94,13 @@ elif [[ ${1:-} != --browser-only ]]; then
   docker cp "$work/fixtures" "$runner:/fixtures"
   docker cp "$work/extra-fixtures" "$runner:/extra-fixtures"
   docker cp "$work/legacy" "$runner:/legacy"
-  docker exec "$runner" mvn -B -ntp -DfailIfNoTests=true verify
+  if [[ ${1:-} == --upgrade ]]; then
+    docker exec -e YEOMOA_REHEARSAL_EXPORT=1 "$runner" mvn -B -ntp -DfailIfNoTests=true -Dtest=ReleaseUpgradeTest verify
+    source scripts/ci/upgrade-restore.sh
+    exit 0
+  fi
+  docker exec -e YEOMOA_REHEARSAL_EXPORT=1 "$runner" mvn -B -ntp -DfailIfNoTests=true verify
+  source scripts/ci/upgrade-restore.sh
 fi
 
 docker build -t "$name:local" .

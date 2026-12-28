@@ -14,6 +14,7 @@
     "spring:health": "curl --fail --silent --output /dev/null http://127.0.0.1:4180/api/session",
     "test:browser": "bash scripts/ci/verify.sh --browser-only",
     "test:gateway": "bash scripts/ci/verify.sh --gateway",
+    "test:upgrade": "bash scripts/ci/verify.sh --upgrade",
     "test:integration": "bash scripts/ci/verify.sh",
     "verify": "npm test && npm run test:integration"
   },
