@@ -23,6 +23,7 @@ const staticFiles = new Map([
   ['/attachments.js', ['public/attachments.js', 'text/javascript; charset=utf-8']],
   ['/reservations.js', ['public/reservations.js', 'text/javascript; charset=utf-8']],
   ['/places.js', ['public/places.js', 'text/javascript; charset=utf-8']],
+  ['/session.js', ['public/session.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['public/app.js', 'text/javascript; charset=utf-8']],
   ['/offline.html', ['public/offline.html', 'text/html; charset=utf-8']],
   ['/offline.js', ['public/offline.js', 'text/javascript; charset=utf-8']],

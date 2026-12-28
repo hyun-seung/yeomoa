@@ -44,6 +44,9 @@ test('게이트웨이의 요약 모듈과 API 경로', async ({ request }) => {
     expect(await response.text()).toBe(await readFile(new URL('../../public/'+file, import.meta.url),'utf8'));
   }
   const dialogs = await request.get('/dialogs.js');
+  const session = await request.get('/session.js');
+  expect(session.status()).toBe(200);
+  expect(await session.text()).toBe((await readFile(new URL('../../public/session.js', import.meta.url), 'utf8')).replaceAll('/api/', '/yeomoa/api/'));
   expect(dialogs.status()).toBe(200);
   expect(await dialogs.text()).toBe(await readFile(new URL('../../public/dialogs.js', import.meta.url), 'utf8'));
   expect((await request.get('/api/session')).status()).toBe(404);
