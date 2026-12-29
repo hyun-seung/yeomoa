@@ -118,7 +118,7 @@ globalThis.createYeomoaAccount = ({
         errorBox.innerHTML='계정이나 여행 정보가 바뀌었어요. 최신 내용을 확인한 뒤 다시 진행해 주세요. '+button('refresh-account','최신 정보 확인','secondary');
       } else if (kind==='withdraw' && error.status===413) {
         errorBox.textContent='관리 중인 여행의 인계 정보가 요청 크기 제한(16KB)을 넘었어요. 탈퇴가 처리되지 않았어요. 운영자에게 문의해 주세요.';
-      } else if (error.code==='NETWORK' && kind!=='profile') {
+      } else if ((error.code==='NETWORK' || error.status===408 || error.status>=500) && kind!=='profile') {
         errorBox.innerHTML='변경 결과를 확인하지 못했어요. 로그인 상태를 다시 확인해 주세요. '+button('refresh-account','상태 확인','secondary');
       } else errorBox.textContent=error.message;
     } finally {

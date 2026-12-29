@@ -54,11 +54,10 @@ function expired(error) {
 }
 
 // A shared trip and role cannot establish which account owns a private checklist.
-const sessionEvents=typeof BroadcastChannel==='function'?new BroadcastChannel('yeomoa-session'):null;
 function privateTemplateOpen() {
   return dialog.open && dialog.querySelector('.my-templates,#personal-template-form,#template-form .personal-hint');
 }
-function templateSessionChanged() {
+function sessionChanged() {
   clearIdentity(false);
   state.csrf='';
   auth.mode='login';
@@ -67,34 +66,17 @@ function templateSessionChanged() {
   renderShell();
   renderAuth();
 }
-if(sessionEvents) sessionEvents.onmessage=()=>{
-  if(privateTemplateOpen()) templateSessionChanged();
-};
 async function verifyTemplateSession(owner) {
   const identity=identityId;
   // Even a correctly attributed response may have been delayed across a tab switch.
   const session=await api('/api/session');
   if (identity!==identityId) return false;
   if (!owner || owner!==state.user?.id || owner!==session.user?.id || session.csrf!==state.csrf) {
-    templateSessionChanged();
+    sessionChanged();
     return false;
   }
   return true;
 }
-async function recheckPrivateTemplate() {
-  const panel=privateTemplateOpen();
-  if (!panel) return true;
-  try {
-    return await verifyTemplateSession(state.user?.id);
-  } catch(error) {
-    if (panel.isConnected && dialog.open && !expired(error)) {
-      dialog.close();
-      toast('계정을 확인하지 못해 개인 화면을 닫았어요. 연결 후 다시 열어 주세요.');
-    }
-    return false;
-  }
-}
-
 function renderShell() { shellUI.render(); }
 
 const reminders = globalThis.createYeomoaReminders({state, tripHref, toast});
@@ -143,7 +125,7 @@ const getIdentity = () => identityId;
 const getView = () => loadId;
 const clearIntent = key => intents.delete(key);
 const {
-  showDialog, closeDialog, formEnd, setBusy, syncRoleForm, formError, getOpener, rememberOpener,
+  actions: dialogActions, showDialog, closeDialog, formEnd, setBusy, syncRoleForm, formError, getOpener, rememberOpener,
 } = globalThis.createYeomoaDialogs({
   state, dialog, content, button, canWrite, expired,
   syncTemplateSubmit: form => syncTemplateSubmit(form),
@@ -179,10 +161,6 @@ const reservations = globalThis.createYeomoaReservations({
   bookingNames, reminders, tripHref, heading, button, empty, attachments,
   showDialog, closeDialog, formEnd, setBusy, formError, toast, loadView,
 });
-const featureActions = {
-  ...members.actions, ...invitations.actions, ...historyUI.actions, ...attachments.actions,
-};
-
 const travel = globalThis.createYeomoaTravel({
   state, tripHref, canWrite, button, showDialog, resourceMessage, placeArt,
 });
@@ -284,14 +262,22 @@ function applyTripRole(role) { permissions.applyTripRole(role); }
 function refreshTripPermissions() { return permissions.refreshTripPermissions(); }
 
 window.addEventListener('offline',renderReminders);
-window.addEventListener('online',refreshAlerts);
-window.addEventListener('focus',async ()=>{
-  if (!await recheckPrivateTemplate()) return;
-  if(state.memberRolesEnabled && state.trip)void refreshTripPermissions();
-  else void refreshAlerts();
+const notifySessionChange = globalThis.watchYeomoaSession({
+  snapshot: () => ({id:state.user?.id, csrf:state.csrf}),
+  changed: sessionChanged,
+  expired: () => expired({code:'AUTH_EXPIRED'}),
+  verified() {
+    homeUI.tick();
+    if (state.memberRolesEnabled && state.trip) void refreshTripPermissions();
+    else void refreshAlerts();
+  },
+  unavailable() {
+    if (privateTemplateOpen()) {
+      dialog.close();
+      toast('계정을 확인하지 못해 개인 화면을 닫았어요. 연결 후 다시 열어 주세요.');
+    }
+  },
 });
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){homeUI.tick();void recheckPrivateTemplate();}});
-window.addEventListener('pageshow',event=>{if(event.persisted)void recheckPrivateTemplate();});
 
 function tripBody(form) {
   return {name:form.elements.name.value, destination:form.elements.destination.value,
@@ -429,14 +415,14 @@ const navigation = YeomoaNavigation.create({
   },
 });
 const auth = globalThis.createYeomoaAuth({
-  state, content, dialog, heading, button, esc, api, setBusy,
-  notify: () => sessionEvents?.postMessage('changed'),
+  state, content, dialog, heading, button, esc, api, setBusy, getIdentity,
+  notify: notifySessionChange,
   clearOfflineData, clearIdentity, applySession, loadView, expired, toast,
 });
 
 const accountUI = globalThis.createYeomoaAccount({
   state, dialog, getIdentity, esc, icon, button, showDialog, formEnd, api, intentKey,
-  clearIntent, setBusy, toast, loadView, notify: () => sessionEvents?.postMessage('changed'),
+  clearIntent, setBusy, toast, loadView, notify: notifySessionChange,
   clearIdentity, auth, renderShell: () => renderShell(), renderAuth: () => renderAuth(),
   clearOfflineData, expired,
 });
@@ -447,117 +433,127 @@ const tripListUI = globalThis.createYeomoaTripList({
   setBusy, toast, loadView, expired,
 });
 
-document.addEventListener('submit', event => {
-  const form = event.target;
-  event.preventDefault();
-  if (form.dataset.busy === 'true') return;
-  if (form.id==='member-exit-form') return void members.saveMemberExit(form);
-  if (form.id==='transfer-form') return void members.saveTransfer(form);
-
-  if (form.dataset.account) return void accountUI.save(form);
-  if (form.dataset.tripManage) return void tripListUI.save(form);
-  if (['trip-form','task-form'].includes(form.id)) void saveDomainForm(form, event.submitter?.value);
-  if (form.id==='reservation-form') void reservations.saveReservation(form);
-  if (form.id==='place-form') void savePlace(form,event.submitter?.value);
-  if(form.id==='itinerary-form')void itineraryUI.savePlan(form,event.submitter?.value);
-  if (form.id==='file-delete-form') void attachments.confirmFileDelete(form);
-  if (form.id === 'auth-form') void auth.submit(form);
-  if (['invite-form','accept-form'].includes(form.id)) void invitations.submitInvite(form);
-});
-document.addEventListener('change', event => {
-  if (reminders.change(event.target)) return;
-  if (itineraryUI.change(event.target)) return;
-  if (event.target.id==='file-picker') { attachments.selectFiles(Array.from(event.target.files)); event.target.value=''; return; }
-  if (event.target.name !== 'undecided') return;
-  const fields = event.target.form.querySelector('.date-fields');
-  fields.hidden = event.target.checked;
-  fields.querySelectorAll('input').forEach(input => { input.disabled = event.target.checked; input.required = !event.target.checked; });
-});
-document.addEventListener('click', async event => {
-  if (event.target.closest('.travel-menu a')?.hash===location.hash) closeDialog();
-  if (event.target.closest('.reminder-link')?.hash === location.hash && !event.ctrlKey && !event.metaKey) {
-    event.preventDefault();
-    await loadView(true);
-    return;
-  }
-  if(event.target.closest('.skip')){event.preventDefault();content.focus({preventScroll:true});return;}
-  const target = event.target.closest('[data-action]');
-  if (!target || target.disabled) {if(event.target.closest('[data-first-day]'))itineraryUI.day=state.trip?.startDate||localToday();return;}
-  const action = target.dataset.action;
-  const form = target.closest('form');
-  if (state.user && state.accountEnabled) {
-    if (action==='profile-edit') accountUI.form('profile');
-    if (action==='password-edit') accountUI.form('password');
-    if (action==='withdraw-preview') void accountUI.preview();
-    if (action==='refresh-account') location.reload();
-  }
-  if (state.user && state.tripManagement) {
-    if (action==='trip-filter') {
-      tripListUI.selectFilter(target.dataset.filter);
+function changeField(field) {
+  if (reminders.change(field) || itineraryUI.change(field)) return;
+  if (field.id === 'file-picker') {
+    attachments.selectFiles(Array.from(field.files));
+    field.value = '';
+  } else if (field.id === 'maps-day' && field.validity.valid && field.value) {
+    itineraryUI.day = field.value;
+    renderPlaces();
+  } else if (field.name === 'undecided') {
+    const fields = field.form.querySelector('.date-fields');
+    fields.hidden = field.checked;
+    for (const input of fields.querySelectorAll('input')) {
+      input.disabled = field.checked;
+      input.required = !field.checked;
     }
-    if (action==='trip-manage' || action==='trip-option') tripListUI.manage(state.trips.find(t=>t.id===target.dataset.id),target.dataset.kind);
-    if (action==='refresh-trips') { closeDialog(); void loadView(true); }
   }
-  if (Object.hasOwn(featureActions, action)) return featureActions[action](target, form);
+}
 
-
-  if (action === 'close') closeDialog();
-  if (action === 'retry') void loadView(true);
-  if (action === 'auth-switch') auth.switchMode();
-  if (action === 'quick-add' && canWrite()) travel.quick();
-  if (action === 'more' && state.trip) travel.more();
-  if (action === 'create-trip') showTripForm();
-  if (action === 'edit-trip' && canWrite()) showTripForm(true);
-  if (action === 'task-templates') showTaskTemplates();
-  if (action === 'add-task' && canWrite()) showTaskForm();
-  if (action === 'edit-task' && canWrite()) showTaskForm(target.dataset.id);
-  if (action === 'toggle-task' && canWrite()) {
-    const task = state.tasks.find(task => task.id === target.dataset.id);
-    if (task) showTaskForm(task.id, task.status === 'done' ? 'todo' : 'done');
+function handleLink(event) {
+  const source = event.target;
+  if (source.closest('.travel-menu a')?.hash === location.hash) closeDialog();
+  if (source.closest('.reminder-link')?.hash === location.hash && !event.ctrlKey && !event.metaKey) {
+    event.preventDefault();
+    void loadView(true);
+    return true;
   }
-  if (action === 'account' && state.user) accountUI.menu();
-
-  if(action==='retry-resource') {
-    const view=loadId,identity=identityId;
-    await loadResource(target.dataset.resource);
-    if(view===loadId&&identity===identityId)content.focus({preventScroll:true});
+  if (source.closest('.skip')) {
+    event.preventDefault();
+    content.focus({preventScroll:true});
+    return true;
   }
-  if (action==='add-reservation' && canWrite()) reservations.showReservationForm();
-  if (action==='edit-reservation' && canWrite()) reservations.showReservationForm(true);
-  if(action==='unlink-google'){const form=target.closest('form');form.elements.googlePlaceId.value='';form.querySelector('[data-google-link]').textContent='저장하면 Google 연결을 해제해요. 이름·주소는 유지돼요.';target.hidden=true;}
-  if (action==='add-place' && canWrite())showPlaceForm();
-  if (action==='edit-place' && canWrite())showPlaceForm(target.dataset.id);
-  if (action==='resume-place')showPlaceForm(target.dataset.id==='new'?undefined:target.dataset.id);
-  if (itineraryUI.handles(action)) return itineraryUI.act(action, target, form);
+  if (source.closest('[data-first-day]')) itineraryUI.day = state.trip?.startDate || localToday();
+  return false;
+}
 
-  if (action === 'filter') tripView.selectFilter(target.dataset.value);
-  if (action === 'owners') tripView.toggleOwners();
-  if (action === 'delete-task') { form.querySelector('.delete-confirm').hidden = false; form.querySelector('[name="operation"]').focus(); }
-  if (action === 'delete-place') {form.querySelector('.delete-confirm').hidden=false;form.querySelector('[name="operation"]').focus();}
-  if (action === 'cancel-delete') form.querySelector('.delete-confirm').hidden = true;
-  if (action === 'latest') void latest(form);
-  if (action === 'adopt-version') {
-    form.dataset.version = form.dataset.latestVersion;
-    form.dataset.conflict = 'false';
-    if(form.id==='place-form')form.querySelector('.delete-confirm').hidden=true;
-    form.querySelector('.conflict-box').innerHTML = '<p>최신 버전을 기준으로 준비했어요. 입력을 확인하고 저장 또는 삭제를 직접 선택해 주세요.</p>';
-    form.querySelector('input')?.focus();
-  }
+async function retryResource(target) {
+  const view = loadId, identity = identityId;
+  await loadResource(target.dataset.resource);
+  if (view === loadId && identity === identityId) content.focus({preventScroll:true});
+}
 
-  if (action === 'logout') await auth.logout(target);
+function manageTrip(target) {
+  if (!state.user || !state.tripManagement) return;
+  const trip = state.trips.find(row => row.id === target.dataset.id);
+  if (trip) tripListUI.manage(trip, target.dataset.kind);
+}
+
+const forEditor = action => target => { if (canWrite()) return action(target); };
+const forAccount = action => () => { if (state.user && state.accountEnabled) return action(); };
+
+globalThis.bindYeomoaActions({
+  root: document, change: changeField, link: handleLink,
+  accountForm: accountUI.save, manageForm: tripListUI.save,
+  forms: {
+    'member-exit-form': members.saveMemberExit,
+    'transfer-form': members.saveTransfer,
+    'trip-form': saveDomainForm, 'task-form': saveDomainForm,
+    'reservation-form': reservations.saveReservation,
+    'place-form': savePlace, 'itinerary-form': itineraryUI.savePlan,
+    'file-delete-form': attachments.confirmFileDelete,
+    'auth-form': auth.submit,
+    'invite-form': invitations.submitInvite, 'accept-form': invitations.submitInvite,
+  },
+  actions: {
+    ...dialogActions, ...members.actions, ...invitations.actions, ...historyUI.actions, ...attachments.actions,
+    'auth-switch': auth.switchMode, logout: auth.logout,
+    account: () => { if (state.user) accountUI.menu(); },
+    'profile-edit': forAccount(() => accountUI.form('profile')),
+    'password-edit': forAccount(() => accountUI.form('password')),
+    'withdraw-preview': forAccount(accountUI.preview),
+    'refresh-account': forAccount(() => location.reload()),
+    'trip-filter': target => {
+      if (state.user && state.tripManagement) tripListUI.selectFilter(target.dataset.filter);
+    },
+    'trip-manage': manageTrip, 'trip-option': manageTrip,
+    'refresh-trips': () => {
+      if (state.user && state.tripManagement) { closeDialog(); return loadView(true); }
+    },
+    retry: () => loadView(true), 'retry-resource': retryResource,
+    'quick-add': forEditor(() => travel.quick()),
+    more: () => { if (state.trip) travel.more(); },
+    'create-trip': () => showTripForm(), 'edit-trip': forEditor(() => showTripForm(true)),
+    'task-templates': () => showTaskTemplates(),
+    'add-task': forEditor(() => showTaskForm()),
+    'edit-task': forEditor(target => showTaskForm(target.dataset.id)),
+    'toggle-task': forEditor(target => {
+      const task = state.tasks.find(row => row.id === target.dataset.id);
+      if (task) showTaskForm(task.id, task.status === 'done' ? 'todo' : 'done');
+    }),
+    filter: target => tripView.selectFilter(target.dataset.value),
+    owners: () => tripView.toggleOwners(),
+    'add-reservation': forEditor(() => reservations.showReservationForm()),
+    'edit-reservation': forEditor(() => reservations.showReservationForm(true)),
+    'add-place': forEditor(() => showPlaceForm()),
+    'edit-place': forEditor(target => showPlaceForm(target.dataset.id)),
+    'resume-place': target => placeView.resume(target.dataset.id === 'new' ? undefined : target.dataset.id),
+    'unlink-google': (target, form) => {
+      form.elements.googlePlaceId.value = '';
+      form.querySelector('[data-google-link]').textContent = '저장하면 Google 연결을 해제해요. 이름·주소는 유지돼요.';
+      target.hidden = true;
+    },
+    latest: (target, form) => latest(form),
+  },
+  fallback(action, target, form) {
+    if (itineraryUI.handles(action)) return itineraryUI.act(action, target, form);
+  },
 });
 window.addEventListener('hashchange', () => navigation.hashChanged());
 async function start() {
+  const identity = identityId;
   try {
     const data = await api('/api/session');
-    if(!data.user)await clearOfflineData();
+    if (identity !== identityId) return;
+    if (!data.user) await clearOfflineData();
+    if (identity !== identityId) return;
     applySession(data);
     await loadView();
   } catch (error) {
+    if (identity !== identityId) return;
     content.innerHTML = empty('연결하지 못했어요.', error.message, button('reconnect','다시 연결','secondary'));
     content.querySelector('button').addEventListener('click', start, {once:true});
   }
 }
 void start();
-
-document.addEventListener('change',event=>{if(event.target.id==='maps-day'&&event.target.validity.valid&&event.target.value){itineraryUI.day=event.target.value;renderPlaces();}});

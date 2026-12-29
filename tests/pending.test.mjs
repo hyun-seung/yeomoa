@@ -47,6 +47,66 @@ for (const prefix of [local,proxied]) {
   });
 }
 
+test('일정 저장 중 다른 여행으로 이동하면 이전 응답이 새 날짜와 화면을 덮지 않는다', async () => {
+  const context = {crypto: {randomUUID: () => 'retry'}};
+  runInNewContext(source, context);
+  for (const name of ['presentation', 'itinerary']) {
+    runInNewContext(await readFile(new URL('../public/'+name+'.js',import.meta.url),'utf8'), context);
+  }
+  const response = Promise.withResolvers();
+  const state = {trip:{id:'A'},user:{id:'u'}};
+  const calls = [];
+  const ui = context.createYeomoaItinerary({state, api: () => response.promise,
+    getIdentity: () => 1, setBusy() {}, toast: () => calls.push('toast'), loadView: () => calls.push('load')});
+  const form = {dataset:{tripId:'A',day:'2030-01-01',mode:'order',ids:'[]'}, isConnected:true};
+  const writing = ui.savePlan(form);
+  state.trip = {id:'B'};
+  ui.day = '2030-02-02';
+  form.isConnected = false;
+  response.resolve({});
+  await writing;
+  assert.equal(ui.day,'2030-02-02');
+  assert.deepEqual(calls,[]);
+});
+
+test('일정 재시도 전후에 이전 요청이 끝나도 중복 생성하거나 새 폼을 잠그지 않는다', async () => {
+  const context = {crypto: {randomUUID: () => 'original'}};
+  runInNewContext(source, context);
+  for (const name of ['presentation','itinerary']) {
+    runInNewContext(await readFile(new URL('../public/'+name+'.js',import.meta.url),'utf8'),context);
+  }
+  for (const alreadyDone of [false,true]) {
+    const calls = [], events = [];
+    const ui = context.createYeomoaItinerary({
+      state:{trip:{id:'t'}, user:{id:'u'}}, getIdentity: () => 1,
+      api(path, pending) {
+        const result = Promise.withResolvers();
+        calls.push({pending,result});
+        return result.promise;
+      },
+      setBusy:(form,busy) => {form.busy = busy;},
+      closeDialog:() => events.push('closed'), loadView:() => events.push('loaded'), toast() {},
+    });
+    const old = {dataset:{tripId:'t',day:'2030-01-01',mode:'order',ids:'[]'},isConnected:true};
+    const first = ui.savePlan(old);
+    old.isConnected = false;
+    const form = {dataset:{tripId:'t',pending:'true'}, isConnected:true};
+    const next = alreadyDone ? null : ui.savePlan(form);
+    calls[0].result.resolve({});
+    await first;
+    if (alreadyDone) await ui.savePlan(form);
+    else {
+      assert.equal(calls[1].pending.key,calls[0].pending.key);
+      assert.deepEqual(calls[1].pending.body,calls[0].pending.body);
+      calls[1].result.resolve({});
+      await next;
+    }
+    assert.equal(calls.length, alreadyDone ? 1 : 2);
+    assert.deepEqual(events,['closed','loaded']);
+    assert.ok(!form.busy);
+  }
+});
+
 test('pending writes ignore malformed and cross-trip drafts without dropping valid rows', () => {
   const {saved,open} = fixture();
   const request = {method:'PUT',path:'/api/trips/t/places/a',body:{},draft:{},key:'original-key'};

@@ -113,6 +113,7 @@
   }
 
   function todayInZone(zone) {
+    if (!zone) return null;
     try {
       const parts = new Intl.DateTimeFormat('en', {
         timeZone: zone,
@@ -137,11 +138,14 @@
         return !endToday || end.slice(0, 10) >= endToday;
       })
       .map((item) => ({ item, instant: uniqueInstant?.(item.startLocal, item.startZone) }))
-      .sort((a, b) =>
-        a.instant != null && b.instant != null
-          ? a.instant - b.instant
-          : (a.item.startLocal || '9999').localeCompare(b.item.startLocal || '9999'),
-      )
+      .sort((a, b) => {
+        // Mixing local strings with instants pairwise can reverse two known flights.
+        if (a.instant != null && b.instant != null) return a.instant - b.instant;
+        if (a.instant != null) return -1;
+        if (b.instant != null) return 1;
+        if (!a.item.startLocal || !b.item.startLocal) return Number(!a.item.startLocal) - Number(!b.item.startLocal);
+        return a.item.startLocal.localeCompare(b.item.startLocal);
+      })
       .slice(0, 3)
       .map(({ item }) => item);
   }

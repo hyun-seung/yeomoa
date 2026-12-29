@@ -85,7 +85,7 @@ globalThis.createYeomoaItinerary = function({
     const selected=row.placeId||placeId||'';
     const options=state.places.map(place=>`<option value="${place.id}" ${place.id===selected?'selected':''}>${esc(place.name)}</option>`).join('');
     const unavailable=selected&&!state.places.some(place=>place.id===selected);
-    showDialog(id?'일정 수정·날짜 이동':'하루에 일정을 더해요.',`<p>저장 장소를 다시 배치하거나 독립 일정을 만들어요. 시간을 정하면 현지 IANA 타임존도 직접 확인해 주세요.</p><form id="itinerary-form" data-trip-id="${state.trip.id}" data-entry-id="${id||''}" data-version="${state.itinerary.version}"><div class="form-fields"><label>일정 이름<input name="title" required maxlength="100" value="${esc(row.title||place?.name)}"></label><label>날짜<input name="day" type="date" min="0001-01-01" max="9999-12-31" required value="${row.day||selectedDay}"></label><label>저장 장소 · 선택<select name="placeId"><option value="">독립 일정 · 이동·식사·휴식 등</option>${unavailable?`<option value="${esc(selected)}" selected>삭제된 장소 · ${esc(row.placeName)}</option>`:''}${options}</select></label><p class="hint">장소 이름이 바뀌어도 일정 이름과 배치 당시 이름은 유지돼요. 연결을 바꿀 때 이름도 직접 확인하세요.</p><div class="date-fields"><label>현지 시각 · 선택<input name="localTime" type="time" value="${esc(row.localTime)}"></label><label>IANA 타임존 · 시각 입력 시 필수<input name="zone" maxlength="100" placeholder="Asia/Seoul" value="${esc(row.zone)}" autocomplete="off"></label></div><label>소요 시간 · 선택 (분)<input name="durationMinutes" type="number" min="1" max="1440" step="1" value="${row.durationMinutes||''}"></label></div>${id?`<div class="delete-confirm" hidden><p>이 예정 일정만 삭제할까요? 저장 장소와 예약은 유지돼요.</p><button class="secondary danger" type="submit" name="operation" value="delete">삭제 확정</button>${button('cancel-delete','삭제 취소','secondary')}</div>`:''}${formEnd(id?'수정 저장':'추가하기',id?button('delete-plan','일정 삭제','text-link danger'):'')}</form>`);
+    showDialog(id?'일정 수정·날짜 이동':'하루에 일정을 더해요.',`<p>저장 장소를 다시 배치하거나 독립 일정을 만들어요. 시간을 정하면 현지 IANA 타임존도 직접 확인해 주세요.</p><form id="itinerary-form" data-trip-id="${state.trip.id}" data-entry-id="${id||''}" data-version="${state.itinerary.version}"><div class="form-fields"><label>일정 이름<input name="title" required maxlength="100" value="${esc(row.title||place?.name)}"></label><label>날짜<input name="day" type="date" min="0001-01-01" max="9999-12-31" required value="${row.day||selectedDay}"></label><label>저장 장소 · 선택<select name="placeId"><option value="">독립 일정 · 이동·식사·휴식 등</option>${unavailable?`<option value="${esc(selected)}" selected>삭제된 장소 · ${esc(row.placeName)}</option>`:''}${options}</select></label><p class="hint">장소 이름이 바뀌어도 일정 이름과 배치 당시 이름은 유지돼요. 연결을 바꿀 때 이름도 직접 확인하세요.</p><div class="date-fields"><label>현지 시각 · 선택<input name="localTime" type="time" value="${esc(row.localTime)}"></label><label>IANA 타임존 · 시각 입력 시 필수<input name="zone" maxlength="100" placeholder="Asia/Seoul" value="${esc(row.zone)}" autocomplete="off"></label></div><label>소요 시간 · 선택 (분)<input name="durationMinutes" type="number" min="1" max="1440" step="1" value="${row.durationMinutes||''}"></label></div>${formEnd(id?'수정 저장':'추가하기',id?button('delete-plan','일정 삭제','text-link danger'):'')}${id?`<div class="delete-confirm" hidden><p>이 예정 일정만 삭제할까요? 저장 장소와 예약은 유지돼요.</p><button class="secondary danger" type="submit" name="operation" value="delete">삭제 확정</button>${button('cancel-delete','삭제 취소','secondary')}</div>`:''}</form>`);
   }
   function desiredOrder(entries,id,direction) {
     const ids=entries.map(row=>row.id),index=ids.indexOf(id),next=index+direction;
@@ -97,13 +97,21 @@ globalThis.createYeomoaItinerary = function({
     const entries=state.itinerary.entries.filter(row=>row.day===selectedDay),ids=desiredOrder(entries,id,direction);if(!ids)return;
     showDialog('하루 순서 변경',`<p>‘${esc(entries.find(row=>row.id===id).title)}’을 ${direction<0?'위':'아래'}로 옮겨요.</p><form id="itinerary-form" data-trip-id="${state.trip.id}" data-mode="order" data-entry-id="${id}" data-direction="${direction}" data-day="${selectedDay}" data-ids="${esc(JSON.stringify(ids))}" data-version="${state.itinerary.version}"><ol>${ids.map(id=>`<li>${esc(entries.find(row=>row.id===id).title)}</li>`).join('')}</ol>${formEnd('이 순서 저장')}</form>`);
   }
+  function refreshResolvedPlan() {
+    closeDialog();
+    toast('이전 요청의 처리가 끝났어요. 최신 일정을 확인해 주세요.');
+    return loadView();
+  }
   function showPendingPlan(pending) {
+    if (!pending) return refreshResolvedPlan();
     showDialog('저장 결과를 다시 확인해요.',`<p>응답을 확인하지 못한 요청이에요. 입력을 바꾸지 않고 같은 키로 확인하므로 중복 저장을 막아요. 창을 닫거나 새로고침해도 이 탭에서 이어 확인할 수 있어요.</p><form id="itinerary-form" data-trip-id="${state.trip.id}" data-pending="true"><p>${esc(pending.draft.title||'하루 순서 변경')} · ${esc(pending.draft.day)}</p>${formEnd('같은 요청 다시 확인')}</form>`);
   }
   async function savePlan(form,operation) {
     if(form.dataset.conflict==='true'){form.querySelector('.form-error').textContent='최신 내용과 저장 기준을 직접 선택해 주세요.';return;}
     const trip=form.dataset.tripId,identity=getIdentity();
     let pending=pendingItineraryWrites.get(trip);
+    if (!pending && form.dataset.pending === 'true') return refreshResolvedPlan();
+    if (pending) pending = {...pending};
     if(!pending) {
       const id=form.dataset.entryId,ordering=form.dataset.mode==='order',deleting=operation==='delete';
       const version = Number(form.dataset.version);
@@ -125,13 +133,14 @@ globalThis.createYeomoaItinerary = function({
     pendingItineraryWrites.set(trip,pending);writes.persist();setBusy(form,true);
     try {
       await api(pending.path,pending);
-      if(identity!==getIdentity())return;
+      if (identity !== getIdentity() || pendingItineraryWrites.get(trip) !== pending) return;
       pendingItineraryWrites.delete(trip);writes.persist();
+      if (!form.isConnected || state.trip?.id !== trip) return;
       if(pending.draft.day)selectedDay=pending.draft.day;
-      if(form.isConnected){setBusy(form,false);closeDialog();}
+      setBusy(form,false);closeDialog();
       toast('일정을 저장했어요.');await loadView();
     } catch(error) {
-      if(identity!==getIdentity())return;
+      if (identity !== getIdentity() || pendingItineraryWrites.get(trip) !== pending) return;
       const uncertain=error.code==='NETWORK'||error.status>=500||error.code==='REQUEST_TIMEOUT';
       if(!uncertain){pendingItineraryWrites.delete(trip);writes.persist();}
       if(!form.isConnected)return;

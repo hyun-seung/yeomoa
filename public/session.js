@@ -1,3 +1,62 @@
+// Tab notifications carry no credentials. Recheck the cookie on return in case
+// the browser suspended the page or the account changed outside this app.
+globalThis.watchYeomoaSession = ({snapshot, changed, expired, verified, unavailable}) => {
+  let sequence = 0, channel;
+  try { channel = new BroadcastChannel('yeomoa-session'); }
+  catch { /* Focus and page restoration still recheck the session. */ }
+  if (channel) channel.onmessage = event => {
+    if (event.data !== 'changed') return;
+    sequence++;
+    changed();
+  };
+
+  async function check() {
+    const before = snapshot();
+    if (!before.id) return;
+    const checkId = ++sequence;
+    const current = () => {
+      const now = snapshot();
+      return checkId === sequence && now.id === before.id && now.csrf === before.csrf;
+    };
+    let session;
+    try {
+      const response = await fetch('/api/session', {cache:'no-store', signal:AbortSignal.timeout(10000)});
+      session = await response.json();
+      if (response.status === 401 && session?.error?.code === 'AUTH_EXPIRED') {
+        if (current()) expired();
+        return;
+      }
+      if (!response.ok || !session?.csrf || !(session.user === null || session.user?.id)) throw new Error();
+    } catch {
+      if (current()) unavailable?.();
+      return;
+    }
+    if (!current()) return;
+    if (session.user === null) expired();
+    else if (session.user.id !== before.id || session.csrf !== before.csrf) changed();
+    else verified?.();
+  }
+
+  window.addEventListener('focus', check);
+  window.addEventListener('online', check);
+  window.addEventListener('pageshow', event => { if (event.persisted) void check(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) void check(); });
+  return () => channel?.postMessage('changed');
+};
+
+globalThis.watchYeomoaStandalone = snapshot => {
+  let redirected = false;
+  function returnHome() {
+    if (redirected) return;
+    redirected = true;
+    document.querySelector('dialog[open]')?.close();
+    document.body.hidden = true;
+    location.replace('/#trips');
+  }
+  // The main page checks the session again before purging an anonymous vault.
+  globalThis.watchYeomoaSession({snapshot, changed:returnHome, expired:returnHome});
+};
+
 // Shared request and session state; navigation and rendering stay with the app.
 globalThis.createYeomoaSession = ({
   state, getIdentity, getView, currentRoute, historyAccessLost,
@@ -18,17 +77,25 @@ globalThis.createYeomoaSession = ({
     const accessRead = tripRead || collectionRead ||
       (method === 'GET' && tripId && path.startsWith(tripPath + '/history?'));
     const sequence = accessRead ? ++readSequence : 0;
+    const deadline = globalThis.AbortSignal?.timeout?.(method === 'GET' ? 20_000 : 75_000);
+    const requestSignal = signal && deadline && AbortSignal.any
+      ? AbortSignal.any([signal, deadline]) : signal || deadline;
     let response;
+    let data;
     try {
-      response = await fetch(path, {method, signal, credentials:'same-origin', cache:'no-store', headers:{
+      response = await fetch(path, {method, signal:requestSignal, credentials:'same-origin', cache:'no-store', headers:{
         ...(body !== undefined ? {'Content-Type':'application/json'} : {}),
         ...(method !== 'GET' ? {'X-CSRF-Token':state.csrf} : {}),
         ...(key ? {'Idempotency-Key':key} : {}),
       }, ...(body !== undefined ? {body:JSON.stringify(body)} : {})});
-    } catch { throw Object.assign(new Error('연결을 확인해 주세요. 저장 결과가 불확실할 수 있어요. 같은 입력으로 다시 시도하면 중복 저장을 막아요.'), {code:'NETWORK'}); }
-    let data;
-    try { data = await response.json(); }
-    catch { throw Object.assign(new Error('응답을 확인하지 못했어요. 같은 입력으로 다시 시도해 주세요.'), {code:'NETWORK'}); }
+      data = await response.json();
+      if (!data || typeof data !== 'object') throw new Error();
+    } catch {
+      const reason = deadline?.aborted ? '응답 시간이 초과됐어요.' :
+        response ? '응답을 확인하지 못했어요.' : '연결을 확인해 주세요.';
+      const retry = method === 'GET' ? ' 다시 불러와 주세요.' : ' 저장 여부가 불확실해요. 같은 입력으로 다시 시도해 주세요.';
+      throw Object.assign(new Error(reason + retry), {code:'NETWORK'});
+    }
     const currentTrip = accessRead && identity === getIdentity() && view === getView() &&
       state.trip?.id === tripId && currentRoute().tripId === tripId;
     if (response.ok) {
@@ -40,7 +107,7 @@ globalThis.createYeomoaSession = ({
       return data;
     }
     const error = Object.assign(new Error(data?.error?.message || '요청에 실패했어요.'),
-      {code: data?.error?.code, status: response.status});
+      {code: response.status === 408 ? 'REQUEST_TIMEOUT' : data?.error?.code, status: response.status});
     if (currentTrip && sequence < confirmedRead && [401, 403, 404].includes(response.status)) {
       // Let the panel recover without treating the obsolete status as a new denial.
       throw Object.assign(new Error('여행 접근 정보가 갱신됐어요. 다시 시도해 주세요.', {cause: error}),

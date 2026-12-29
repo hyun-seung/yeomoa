@@ -121,7 +121,7 @@ globalThis.createYeomoaInvitations = function({
     } catch(error) {
       if(!currentInvitationDialog(context))return;
       if(expired(error))return;
-      if(error.code==='NETWORK' || error.status>=500) {
+      if(error.code==='NETWORK' || error.status===408 || error.status>=500) {
         showInvitationConfirmation(context,item,row,true);
         item.querySelector('.form-error').textContent=error.message;
         return;

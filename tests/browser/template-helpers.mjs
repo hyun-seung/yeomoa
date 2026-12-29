@@ -26,6 +26,14 @@ export async function exerciseLegacyTasks(page,{tab,action,fill,save}) {
     await save();
     const manual=page.locator('li.task').filter({hasText:'충전기 챙기기'});
     await expect(manual).toBeVisible();
+    await manual.locator('[data-action=edit-task]').click();
+    await action('delete-task');
+    await action('cancel-delete');
+    await expect(page.locator('[data-action=delete-task]')).toBeFocused();
+    const edited = page.waitForRequest(req => req.url().includes('/tasks/') && ['PUT','DELETE'].includes(req.method()));
+    await page.locator('#task-form [name=name]').press('Enter');
+    expect((await edited).method()).toBe('PUT');
+    await expect(page.locator('#task-form')).toHaveCount(0);
     await page.reload();
     await expect(manual).toBeVisible();
     await expect(templates).toHaveCount(0);

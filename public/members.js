@@ -359,7 +359,7 @@ globalThis.createYeomoaMembers = function({
     } catch(error) {
       if(!currentMemberDialog(context) || expired(error))return;
       context.busy=false;setBusy(context.root,false);
-      if(error.code==='NETWORK' || error.status>=500) {
+      if(error.code==='NETWORK' || error.status===408 || error.status>=500) {
         showMemberConfirmation(context,row,pending);
         item.querySelector('.form-error').textContent=error.message;
       } else {

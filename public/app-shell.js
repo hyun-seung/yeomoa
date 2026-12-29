@@ -1,3 +1,26 @@
+// Bind once, even when the shell replaces the active screen or dialog.
+globalThis.bindYeomoaActions = ({root, forms, accountForm, manageForm, actions, change, link, fallback}) => {
+  root.addEventListener('submit', event => {
+    event.preventDefault();
+    const form = event.target;
+    if (form.dataset.busy === 'true' || event.submitter?.disabled) return;
+    if (event.submitter?.value === 'delete' && event.submitter.closest('.delete-confirm')?.hidden) return;
+    if (form.dataset.account) return accountForm(form);
+    if (form.dataset.tripManage) return manageForm(form);
+    if (Object.hasOwn(forms, form.id)) return forms[form.id](form, event.submitter?.value);
+  });
+  root.addEventListener('change', event => change(event.target));
+  root.addEventListener('click', event => {
+    if (link(event)) return;
+    const target = event.target.closest('[data-action]');
+    if (!target || target.disabled) return;
+    const action = target.dataset.action;
+    const form = target.closest('form');
+    if (Object.hasOwn(actions, action)) return actions[action](target, form);
+    return fallback(action, target, form);
+  });
+};
+
 globalThis.createYeomoaAppShell = ({
   state, dialog, icon, esc, currentRoute, travel, homeUI, setReminders, refreshAlerts,
 }) => {

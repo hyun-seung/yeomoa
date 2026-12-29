@@ -11,6 +11,7 @@
   const categories = { food:'식비', stay:'숙박', transport:'교통', activity:'관광', shopping:'쇼핑', other:'기타' };
   const icons = { food:'food', stay:'stay', transport:'train', activity:'sight', shopping:'shopping', other:'bag' };
   let session, data, currency, summary, draft, pending;
+  globalThis.watchYeomoaStandalone(() => ({id:session?.user?.id, csrf:session?.csrf}));
   // Keep an acknowledged write visible until the ledger has been read successfully.
   let confirmedChange = '';
   let busy = false, tab = 'list';
@@ -27,10 +28,10 @@
     const s = String(value).padStart(digits+1,'0');
     return amount(digits ? s.slice(0,-digits)+'.'+s.slice(-digits) : s,code);
   }
-  function parseAmount(value,code) {
+  function parseAmount(value,code,transfer = false) {
     if (!(data.currencies[code] ? /^\d{1,15}(\.\d{1,2})?$/ : /^\d{1,15}$/).test(value)) return 0n;
     const n = minor(value,code);
-    return n <= 99999999999999n ? n : 0n;
+    return n <= (transfer ? 999999999999999n : 99999999999999n) ? n : 0n;
   }
   function unbudgeted() {
     return Object.keys(data.currencies).filter(code=>!data.budgets[code]);
@@ -381,13 +382,21 @@
     if (act==='budget'||act==='add-budget'||act==='clear-budget') {
       const code = input.get('currency') || currency;
       const deleting = act==='clear-budget';
-      if (!deleting) body.amount = input.get('amount').trim();
+      if (!deleting) {
+        body.amount = input.get('amount').trim();
+        if (!parseAmount(body.amount, code)) throw new Error('예산 금액과 통화별 소수 자릿수를 확인해 주세요.');
+      }
       return {path:base+'/budgets/'+code,method:deleting?'DELETE':'PUT',body,code};
     }
     if (act==='pay') {
       body = {...body,currency,amount:input.get('amount').trim(),
         senderId:input.get('senderId') || payment.senderId,
         recipientId:input.get('recipientId') || payment.recipientId};
+      const sent = parseAmount(body.amount, currency, true);
+      const net = id => summary.balances.find(row => row.userId === id)?.net || '0';
+      if (!sent || sent > -minor(net(body.senderId), currency) || sent > minor(net(body.recipientId), currency)) {
+        throw new Error('보낼 금액과 받을 금액의 잔액, 통화별 소수 자릿수를 확인해 주세요.');
+      }
     } else if (act==='add'||act==='edit') {
       const {mode,values,error} = preview();
       if (error) throw new Error(error);

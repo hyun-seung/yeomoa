@@ -156,6 +156,9 @@ test('내 템플릿에서 계정 변경, 늦은 응답과 다른 탭 로그아�
     await expect(tab.locator('body')).not.toContainText(/(가을|겨울) (전용|준비물)/);
   }
   await openPicker(page);
+  const ordinary = await context.newPage();
+  await ordinary.goto(url);
+  await expect(ordinary.locator('#save-offline-trip')).toBeVisible();
   await mine(page);
   await page.locator('[data-edit]').click();
   await expect(page.locator('textarea')).toHaveValue('가을 준비물');
@@ -182,6 +185,8 @@ test('내 템플릿에서 계정 변경, 늦은 응답과 다른 탭 로그아�
   await cleared(delayed);
   await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
   await cleared(page);
+  await ordinary.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await cleared(ordinary);
   await mine(stale);
   await cleared(stale);
   await delayed.close();
@@ -193,10 +198,30 @@ test('내 템플릿에서 계정 변경, 늦은 응답과 다른 탭 로그아�
   await expect(page.locator('.library-rows h3')).toHaveText('겨울 전용');
   await page.locator('[data-use]').click();
   await expect(page.locator('#template-form')).toContainText('겨울 준비물');
+  await ordinary.reload();
+  await expect(ordinary.locator('#save-offline-trip')).toBeVisible();
+  const ledger = await context.newPage(), atlas = await context.newPage();
+  await ledger.goto('/expenses.html#trip/' + trip.id);
+  await expect(ledger.locator('#book')).not.toBeEmpty();
+  await atlas.goto('/atlas.html');
+  await expect(atlas.locator('main')).toBeVisible();
   await stale.goto('/');
+  // Lose only the response after a real logout commits. Recheck without another write.
+  let logoutCount = 0;
+  await stale.route('**/api/logout', async route => {
+    logoutCount++;
+    const response = await route.fetch();
+    expect(response.ok()).toBeTruthy();
+    await route.abort();
+  });
   await stale.locator('[data-action=account]').click();
   await stale.locator('[data-action=logout]').click();
   await expect(stale.locator('#auth-form')).toBeVisible();
+  expect(logoutCount).toBe(1);
   await cleared(page);
+  for (const tab of [ordinary, ledger, atlas]) {
+    await cleared(tab);
+    await tab.close();
+  }
   await stale.close();
 });

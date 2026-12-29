@@ -100,9 +100,15 @@ test('여행 경비 공유, 응답 유실과 충돌, 통화별 부분 정산, �
     if (mobile) await act('balance');
     await expect(page.locator('.transfer strong')).toHaveText('19,000원');
     await act('pay');
-    await field('amount').fill('9000');
     writes.length = 0;
     page.on('request',trackWrites);
+    for (const invalid of ['0','0.01','19001','1e3']) {
+      await field('amount').fill(invalid);
+      await submit();
+      await expect(page.locator('.warning')).toContainText('보낼 금액');
+    }
+    expect(writes).toEqual([]);
+    await field('amount').fill('9000');
     await page.route(base+'/expenses',route=>route.abort(),{times:1});
     await submit();
     await expect(notice).toContainText('송금 내역을 기록했어요.');

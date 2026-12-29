@@ -53,11 +53,22 @@ function renderPlaces(requestedDay) {
 }
 
 const placeContext=(trip,id)=>`place:${trip}:${id||'new'}`;
+function resumePlace(id) {
+  if (pendingPlaceWrites.has(placeContext(state.trip.id, id))) return showPlaceForm(id);
+  return refreshResolvedPlace();
+}
+
+function refreshResolvedPlace() {
+  closeDialog();
+  toast('이전 요청의 처리가 끝났어요. 최신 장소 목록을 확인해 주세요.');
+  return loadView();
+}
+
 function showPlaceForm(id,googleId) {
   const pending=pendingPlaceWrites.get(placeContext(state.trip.id,id));
   const place={...(pending?.draft||state.places.find(row=>row.id===id)||{})};
   if(googleId&&!pending)place.googlePlaceId=googleId;
-  showDialog(id?'장소 수정':'가고 싶은 곳을 저장해요.',`<p>이름만 입력하면 돼요. 함께 보는 장소 목록에 저장해요.</p><form id="place-form" data-trip-id="${state.trip.id}" data-place-id="${id||''}" data-version="${place.version||''}"><div class="form-fields"><label>장소 이름<input name="name" required maxlength="100" value="${esc(place.name)}" autocomplete="off"></label><label>종류 · 선택<select name="category">${Object.entries(placeCategories).map(([value,label])=>`<option value="${value}" ${value===(place.category||'other')?'selected':''}>${label}</option>`).join('')}</select></label><label>짧은 주소 · 선택<input name="address" maxlength="200" value="${esc(place.address)}" autocomplete="off"></label>${state.mapsEnabled?`<input type="hidden" name="googlePlaceId" value="${esc(place.googlePlaceId)}"><p class="hint" data-google-link>Google 연결: ${place.googlePlaceId?'연결됨':'없음'} · 이름·주소는 직접 입력한 값이에요.</p>${place.googlePlaceId?button('unlink-google','Google 연결 해제','secondary'):''}`:''}</div>${id?`<div class="delete-confirm" hidden><p>‘${esc(place.name)}’ 장소를 공동 목록에서 삭제할까요? 동행자에게도 보이지 않게 돼요.</p><button type="submit" class="secondary danger" name="operation" value="delete">삭제 확정</button>${button('cancel-delete','삭제 취소','secondary')}</div>`:''}${formEnd(id?'수정 저장':'저장하기',id?button('delete-place','삭제','text-link danger'):'')}</form>`);
+  showDialog(id?'장소 수정':'가고 싶은 곳을 저장해요.',`<p>이름만 입력하면 돼요. 함께 보는 장소 목록에 저장해요.</p><form id="place-form" data-trip-id="${state.trip.id}" data-place-id="${id||''}" data-version="${place.version||''}"><div class="form-fields"><label>장소 이름<input name="name" required maxlength="100" value="${esc(place.name)}" autocomplete="off"></label><label>종류 · 선택<select name="category">${Object.entries(placeCategories).map(([value,label])=>`<option value="${value}" ${value===(place.category||'other')?'selected':''}>${label}</option>`).join('')}</select></label><label>짧은 주소 · 선택<input name="address" maxlength="200" value="${esc(place.address)}" autocomplete="off"></label>${state.mapsEnabled?`<input type="hidden" name="googlePlaceId" value="${esc(place.googlePlaceId)}"><p class="hint" data-google-link>Google 연결: ${place.googlePlaceId?'연결됨':'없음'} · 이름·주소는 직접 입력한 값이에요.</p>${place.googlePlaceId?button('unlink-google','Google 연결 해제','secondary'):''}`:''}</div>${formEnd(id?'수정 저장':'저장하기',id?button('delete-place','삭제','text-link danger'):'')}${id?`<div class="delete-confirm" hidden><p>‘${esc(place.name)}’ 장소를 공동 목록에서 삭제할까요? 동행자에게도 보이지 않게 돼요.</p><button type="submit" class="secondary danger" name="operation" value="delete">삭제 확정</button>${button('cancel-delete','삭제 취소','secondary')}</div>`:''}</form>`);
   if(pending)lockPendingPlace(document.querySelector('#place-form'));
 }
 
@@ -72,6 +83,9 @@ async function savePlace(form,operation) {
   if(form.dataset.conflict==='true'){form.querySelector('.form-error').textContent='최신 내용을 확인하고 저장 기준을 직접 선택해 주세요.';return;}
   const identity=getIdentity(),trip=form.dataset.tripId,id=form.dataset.placeId,context=placeContext(trip,id);
   let pending=pendingPlaceWrites.get(context);
+  if (!pending && form.dataset.pending === 'true') return refreshResolvedPlace();
+  // Same idempotency key and payload, distinct owner for each in-flight attempt.
+  if (pending) pending = {...pending};
   if(!pending) {
     const deleting=operation==='delete';
     const body=deleting?{version:Number(form.dataset.version)}:{name:form.elements.name.value,category:form.elements.category.value,address:form.elements.address.value,...(state.mapsEnabled?{googlePlaceId:form.elements.googlePlaceId.value||null}:{}),...(id?{version:Number(form.dataset.version)}:{})};
@@ -83,13 +97,13 @@ async function savePlace(form,operation) {
   setBusy(form,true);
   try {
     await api(pending.path,pending);
-    if(identity!==getIdentity())return;
+    if(identity!==getIdentity() || pendingPlaceWrites.get(context)!==pending)return;
     pendingPlaceWrites.delete(context);placeWrites.persist();clearIntent(context);
     if(!form.isConnected)return;
     setBusy(form,false);closeDialog();
     toast(pending.method==='DELETE'?'장소를 삭제했어요.':'장소를 저장했어요.');await loadView();
   } catch(error) {
-    if(identity!==getIdentity())return;
+    if(identity!==getIdentity() || pendingPlaceWrites.get(context)!==pending)return;
     if(error.code==='NETWORK'||error.status>=500||error.code==='REQUEST_TIMEOUT') {
       if(form.isConnected){setBusy(form,false);lockPendingPlace(form);}
     } else {
@@ -106,5 +120,5 @@ async function savePlace(form,operation) {
 }
 
   return Object.freeze({close: closeMap, refresh: refreshPlaceMap, render: renderPlaces,
-    showForm: showPlaceForm, save: savePlace});
+    showForm: showPlaceForm, resume: resumePlace, save: savePlace});
 };

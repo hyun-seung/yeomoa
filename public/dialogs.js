@@ -61,7 +61,31 @@ globalThis.createYeomoaDialogs = function({
     }
   }
 
+  function confirmDelete(target, form) {
+    form.querySelector('.delete-confirm').hidden = false;
+    form.querySelector('[name="operation"]').focus();
+  }
+
+  function adoptVersion(target, form) {
+    if (!form.dataset.latestVersion) return;
+    form.dataset.version = form.dataset.latestVersion;
+    form.dataset.conflict = 'false';
+    if (form.id === 'place-form') form.querySelector('.delete-confirm').hidden = true;
+    form.querySelector('.conflict-box').innerHTML = '<p>최신 버전을 기준으로 준비했어요. 입력을 확인하고 저장 또는 삭제를 직접 선택해 주세요.</p>';
+    form.querySelector('input:not([disabled])')?.focus();
+  }
+
   return {
+    actions: {
+      close: closeDialog,
+      'delete-task': confirmDelete,
+      'delete-place': confirmDelete,
+      'cancel-delete': (target, form) => {
+        form.querySelector('.delete-confirm').hidden = true;
+        form.querySelector('[data-action="delete-task"],[data-action="delete-place"],[data-action="delete-plan"]')?.focus();
+      },
+      'adopt-version': adoptVersion,
+    },
     showDialog, closeDialog, formEnd, setBusy, formError, syncRoleForm,
     getOpener: () => opener,
     rememberOpener: element => { opener = element; },

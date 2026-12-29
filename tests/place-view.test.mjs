@@ -76,6 +76,7 @@ test('결과 불확실 후 재확인은 입력·작업 종류를 바꿔도 원�
 test('5xx와 시간 제한은 요청을 보존하고 권한·충돌 응답은 오류 처리로 넘긴다', async () => {
   for (const error of [{status: 503}, {code: 'REQUEST_TIMEOUT'}, {status: 403, code: 'READ_ONLY'}, {status: 409}]) {
     const f = fixture(async () => { throw Object.assign(new Error('synthetic'), error); });
+    f.entries.set('place:trip:new', {key:'existing', path:'/api/trips/trip/places', method:'POST', body:{}, draft:{}});
     f.form.dataset.pending = 'true';
     await f.ui.save(f.form);
     const uncertain = error.status === 503 || error.code === 'REQUEST_TIMEOUT';
@@ -103,6 +104,33 @@ test('계정 변경 후 응답은 새 요청을 지우지 않고 닫힌 폼에�
     assert.equal(f.observed.closed, 0);
     assert.equal(f.notices.length, 0);
     assert.equal(f.entries.get('place:trip:new')?.key, changedAccount ? 'new-account' : undefined);
+  }
+});
+
+test('장소 재시도 완료 순서와 무관하게 같은 키를 지키고 이전 결과 확인 폼에서 새로 저장하지 않는다', async () => {
+  for (const alreadyDone of [true, false]) {
+    const requests = [];
+    const f = fixture(() => {
+      const result = Promise.withResolvers();
+      requests.push(result);
+      return result.promise;
+    });
+    const initial = f.ui.save(f.form);
+    f.form.isConnected = false;
+    const form = {...f.form, isConnected:true, busy:false, dataset:{...f.form.dataset,pending:'true'}};
+    const next = alreadyDone ? null : f.ui.save(form);
+    requests[0].resolve({});
+    await initial;
+    if (alreadyDone) await f.ui.save(form);
+    else {
+      assert.equal(f.calls[0][1].key, f.calls[1][1].key);
+      requests[1].resolve({});
+      await next;
+    }
+    assert.equal(f.observed.issued, 1);
+    assert.equal(f.observed.loaded, 1);
+    assert.equal(form.busy, false);
+    assert.equal(f.entries.size, 0);
   }
 });
 

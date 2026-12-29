@@ -4,6 +4,34 @@ import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 
 const source = readFileSync(new URL('../public/session.js', import.meta.url), 'utf8');
+test('탭 복귀 시 최신 확인만 적용하며 연결 실패와 실제 계정 전환을 구분한다', async () => {
+  const events = [], listeners = {}, replies = [];
+  const tab = {addEventListener(name, fn) { listeners[name] = fn; }};
+  const context = {window:tab, document:tab, AbortSignal,
+    fetch: () => new Promise(resolve => replies.push(resolve))};
+  runInNewContext(source, context);
+  const account = {id:'one', csrf:'initial'};
+  context.watchYeomoaSession({snapshot: () => ({...account}),
+    verified: () => events.push('same'), unavailable: () => events.push('network'),
+    changed: () => events.push('changed')});
+  const result = csrf => ({ok:true, json:async () => ({user:{id:'one'}, csrf})});
+  const first = listeners.focus(), second = listeners.online();
+  replies[1](result('initial'));
+  await second;
+  replies[0](result('outdated'));
+  await first;
+  const error = listeners.focus();
+  replies[2]({ok:false});
+  await error;
+  const obsolete = listeners.focus();
+  account.id = 'two';
+  replies[3](result('initial'));
+  await obsolete;
+  const changed = listeners.focus();
+  replies[4](result('new'));
+  await changed;
+  assert.deepEqual(events, ['same', 'network', 'changed']);
+});
 function fixture(fetch) {
   const state = {csrf: 'synthetic-csrf', trip: {id: 'trip'}, historyEnabled: true};
   const observed = {identity: 1, view: 1, route: {tripId: 'trip'}, lost: 0, denials: [], restored: 0, notices: []};
@@ -17,6 +45,44 @@ function fixture(fetch) {
   });
   return {state, observed, context, ...session};
 }
+
+test('세션 만료만 삭제하고 다른 탭의 계정 변경과 늦은 만료는 새 보관함을 유지한다', async () => {
+  const events = [], listeners = {};
+  let channel, answer;
+  const tab = {addEventListener(name, fn) { listeners[name] = fn; }};
+  const context = {window:tab, document:tab, AbortSignal, fetch:async () => answer,
+    BroadcastChannel:class { constructor() { channel=this; } }};
+  runInNewContext(source, context);
+  context.watchYeomoaSession({snapshot: () => ({id:'old',csrf:'initial'}),
+    expired: () => events.push('purge'), changed: () => events.push('leave'),
+    unavailable: () => events.push('unknown')});
+  answer = {ok:true, json:async () => ({user:null, csrf:'anonymous'})};
+  await listeners.focus();
+  answer = {status:401, json:async () => ({error:{code:'AUTH_EXPIRED'}})};
+  await listeners.focus();
+  const delayed = listeners.focus();
+  channel.onmessage({data:'changed'});
+  await delayed;
+  answer = {ok:true, json:async () => ({user:{id:'other'}, csrf:'different'})};
+  await listeners.online();
+  assert.deepEqual(events, ['purge','purge','leave','leave']);
+});
+
+test('읽기와 쓰기의 대기 한도, 중간 서버 408과 응답 본문 유실을 구분한다', async () => {
+  const deadlines = [];
+  const f = fixture(async (url, options) => {
+    assert.ok(options.signal);
+    if (url === '/null') return {ok:true, json:async () => null};
+    if (url === '/proxy') return {ok:false, status:408, json:async () => ({})};
+    throw new Error();
+  });
+  f.context.AbortSignal = {timeout: ms => { deadlines.push(ms); return {aborted: true}; }};
+  await assert.rejects(f.api('/read'), {code:'NETWORK', message:/시간이 초과.*다시 불러/});
+  await assert.rejects(f.api('/write', {method:'POST'}), {code:'NETWORK', message:/저장 여부/});
+  await assert.rejects(f.api('/null', {method:'PUT'}), {code:'NETWORK'});
+  await assert.rejects(f.api('/proxy', {method:'DELETE'}), {code:'REQUEST_TIMEOUT', status:408});
+  assert.deepEqual(deadlines, [20000, 75000, 75000, 75000]);
+});
 
 test('세션 요청은 CSRF·멱등 키·취소 신호와 요청 본문을 그대로 전달한다', async () => {
   const calls = [];

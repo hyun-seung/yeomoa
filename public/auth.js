@@ -1,5 +1,5 @@
 globalThis.createYeomoaAuth = ({
-  state, content, dialog, heading, button, esc, api, setBusy,
+  state, content, dialog, heading, button, esc, api, setBusy, getIdentity,
   notify, clearOfflineData, clearIdentity, applySession, loadView, expired, toast,
 }) => {
   const ui = {mode: 'login', notice: ''};
@@ -14,16 +14,20 @@ globalThis.createYeomoaAuth = ({
   }
 
   async function submit(form) {
+    const identity = getIdentity();
     const registration = ui.mode === 'register';
     const body = {username:form.elements.username.value, password:form.elements.password.value,
       ...(registration ? {displayName:form.elements.displayName.value} : {})};
     setBusy(form, true);
     try {
       const session = await api('/api/session');
+      if (identity !== getIdentity() || !form.isConnected) return;
       state.csrf = session.csrf;
       const data = await api(registration ? '/api/register' : '/api/login', {method:'POST', body});
+      if (identity !== getIdentity()) return;
       notify();
       await clearOfflineData();
+      if (identity !== getIdentity()) return;
       clearIdentity(false);
       applySession(data);
       ui.mode = 'login';
@@ -34,18 +38,37 @@ globalThis.createYeomoaAuth = ({
     }
   }
 
+  async function requestLogout(identity) {
+    try {
+      await api('/api/logout', {method:'POST', body:{}});
+    } catch (error) {
+      if (identity !== getIdentity()) return;
+      if (error.code === 'AUTH_EXPIRED') return;
+      if (error.code !== 'NETWORK' && error.status !== 408 && !(error.status >= 500)) throw error;
+      // The server may already have revoked the session. Never repeat logout
+      // against a cookie that another tab may have replaced in the meantime.
+      const session = await api('/api/session').catch(() => null);
+      if (session?.user !== null) {
+        throw new Error('로그아웃 여부를 확인하지 못했어요. 연결 후 새로고침해 확인해 주세요.');
+      }
+    }
+  }
+
   async function logout(target) {
+    const identity = getIdentity();
     target.disabled = true;
     try {
       await clearOfflineData();
-      await api('/api/logout', {method:'POST', body:{}});
+      if (identity !== getIdentity()) return;
+      await requestLogout(identity);
+      if (identity !== getIdentity()) return;
       notify();
       clearIdentity(false);
       ui.notice = '로그아웃했어요.';
       if (dialog.open) dialog.close();
       location.hash = 'trips';
       await loadView(true);
-    } catch (error) { expired(error); toast(error.message); }
+    } catch (error) { if (identity === getIdentity()) { expired(error); toast(error.message); } }
     finally { target.disabled = false; }
   }
   function switchMode() {

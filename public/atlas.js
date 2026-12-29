@@ -30,6 +30,7 @@ const anchor=code=>locations[code].slice(1,3);
 const countryCode=code=>provinces[code]?'KOR':code;
 const main=document.querySelector('main');
 let mode='world', trips=[], marks=[], rows=[], trip, actor, csrf;
+globalThis.watchYeomoaStandalone(() => ({id:actor, csrf}));
 let step=0,region='',zoom=1,shiftX=0,shiftY=0,timer,busy=false;
 let byCount=true;
 const grades=['1회','2회','3회','4회 이상'];
@@ -496,7 +497,8 @@ function status(message,action=''){
 const retryLink='<button class="primary" data-act="reload">다시 불러오기</button>';
 const home='<a class="primary" href="/#trips">내 여행으로</a>';
 async function request(url,body,key,signal){
-  const response=await fetch(url,{signal,cache:'no-store',...(body?{
+  const timeout = AbortSignal.timeout(body ? 75000 : 20000);
+  const response=await fetch(url,{signal:signal ? AbortSignal.any([signal, timeout]) : timeout,cache:'no-store',...(body?{
     method:'PUT',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf,'Idempotency-Key':key},
     body:JSON.stringify(body)
   }:{})});

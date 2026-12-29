@@ -8,6 +8,41 @@ import '../public/travel.js';
 const {activeTripDay,dayEvents} = globalThis.YeomoaPresentation;
 const {uniqueInstant} = globalThis.YeomoaMaps;
 
+test('날짜 변경선을 넘어 현지 도착일이 전날이어도 비행 구간과 충돌을 실제 시각으로 판단한다', () => {
+  const flight = {id:'flight', type:'flight', title:'비행',
+    startLocal:'2030-01-02T08:00', startZone:'Pacific/Kiritimati',
+    endLocal:'2030-01-01T12:00', endZone:'Pacific/Honolulu'};
+  const plans = {entries:[], reservations:[flight]};
+  const [departure] = dayEvents(plans, '2030-01-02', uniqueInstant);
+  const [arrival] = dayEvents(plans, '2030-01-01', uniqueInstant);
+  assert.equal(departure.edge, '출발');
+  assert.equal(arrival.edge, '도착');
+  assert.equal(arrival.at - departure.at, 4 * 3600000);
+  const entries = ['11:59', '12:00'].map(localTime => ({
+    id:localTime, day:'2030-01-01', zone:flight.endZone, localTime, title:localTime,
+  }));
+  const {notices} = globalThis.YeomoaMaps.scheduleGuidance(entries, [flight], '2030-01-01');
+  assert.deepEqual(notices.map(n => n.a.id), ['11:59']);
+});
+
+test('시간대 미지원 예약을 섞어도 확정된 두 예약의 실제 출발 순서는 같다', () => {
+  const late = {id:'late', startLocal:'2090-01-10T09:00', startZone:'Pacific/Honolulu'};
+  const early = {id:'early', startLocal:'2090-01-10T11:00', startZone:'Pacific/Kiritimati'};
+  const unknown = {id:'unknown', startLocal:'2090-01-10T10:00', startZone:'Unknown'};
+  for (const list of [[late,unknown,early], [early,late,unknown], [unknown,early,late]]) {
+    const ordered = globalThis.YeomoaPresentation.upcomingReservations(list, uniqueInstant);
+    assert.deepEqual(ordered.map(r => r.id), ['early','late','unknown']);
+  }
+});
+
+test('30분 서머타임 중복·누락과 건너뛴 하루를 임의의 시각으로 보정하지 않는다', () => {
+  for (const wall of ['2026-04-05T01:45', '2026-10-04T02:15']) {
+    assert.equal(uniqueInstant(wall, 'Australia/Lord_Howe'), null);
+  }
+  assert.equal(uniqueInstant('2011-12-30T12:00','Pacific/Apia'), null);
+  assert.equal(uniqueInstant('2026-10-04T02:30','Australia/Lord_Howe'), Date.parse('2026-10-03T15:30Z'));
+});
+
 test('여행 기간 양끝과 윤일을 포함하고 날짜 미정은 제외한다',()=>{
   const trip={startDate:'2028-02-28',endDate:'2028-03-01'};
   assert.equal(activeTripDay(trip,'2028-02-27'),0);

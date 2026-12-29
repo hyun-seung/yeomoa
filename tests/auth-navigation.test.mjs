@@ -97,6 +97,7 @@ function authFixture(fail = false) {
   const context = {location: {hash: 'old'}};
   runInNewContext(read('auth.js'), context);
   const auth = context.createYeomoaAuth({
+    getIdentity: () => 1,
     state, content, dialog: {open: false}, heading: () => '', button: () => '', esc: value => String(value).replaceAll('<', '&lt;'),
     api: async (path, options) => {
       calls.push([path, options]);
@@ -138,5 +139,27 @@ test('인증 실패 시 연결된 입력을 풀고 로그아웃 성공·실패 �
     await fixture.auth.logout(target);
     assert.equal(target.disabled, false);
     assert.equal(fixture.context.location.hash, failure ? 'old' : 'trips');
+  }
+});
+
+test('로그아웃 응답을 잃으면 익명 상태만 성공으로 간주하고 다른 계정에 로그아웃을 반복하지 않는다', async () => {
+  for (const result of [{user:null}, {user:{id:'other'}}, null]) {
+    const calls = [];
+    const {context} = authFixture();
+    const auth = context.createYeomoaAuth({
+      getIdentity: () => 1, dialog: {open:false}, expired: () => false,
+      api: async path => {
+        calls.push(path);
+        if (path === '/api/session' && result) return result;
+        throw Object.assign(new Error('offline'), {code:'NETWORK'});
+      },
+      clearOfflineData() {}, clearIdentity: () => calls.push('clear'), notify: () => calls.push('notify'),
+      loadView() {}, toast: message => calls.push(message),
+    });
+    await auth.logout({});
+    assert.deepEqual(calls.slice(0,2), ['/api/logout','/api/session']);
+    assert.equal(calls.filter(call => call === '/api/logout').length, 1);
+    assert.equal(calls.includes('notify'), result?.user === null);
+    if (result?.user !== null) assert.match(calls.at(-1), /확인하지 못했어요/);
   }
 });

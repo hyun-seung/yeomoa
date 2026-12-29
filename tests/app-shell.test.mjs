@@ -4,6 +4,37 @@ import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 
 const read = name => readFileSync(new URL('../public/' + name, import.meta.url), 'utf8');
+test('공통 제출은 작업 종류를 전달하고 중복 제출과 비활성 버튼을 건너뛴다', () => {
+  const context = {}, listeners = {}, calls = [];
+  runInNewContext(read('app-shell.js'), context);
+  context.bindYeomoaActions({
+    root: {addEventListener(name, fn) { listeners[name] = fn; }},
+    forms: {task:(form, op) => calls.push(op)},
+    accountForm: () => calls.push('account'), manageForm: () => calls.push('manage'),
+    actions: {edit: (target, form) => calls.push(form.id)}, link: () => false,
+    fallback: action => calls.push('other-' + action),
+  });
+  const form = {id:'task', dataset:{}};
+  const confirmation = {hidden:true};
+  const event = {target:form, submitter:{value:'delete',closest:()=>confirmation}, preventDefault() {}};
+  listeners.submit(event);
+  confirmation.hidden = false;
+  listeners.submit(event);
+  form.dataset.busy = 'true';
+  listeners.submit(event);
+  form.dataset = {account:'profile'};
+  listeners.submit(event);
+  form.dataset = {tripManage:'copy'};
+  listeners.submit(event);
+  const button = {disabled:true, dataset:{action:'edit'}, closest: () => form};
+  const click = {target:{closest: () => button}};
+  listeners.click(click);
+  button.disabled = false;
+  listeners.click(click);
+  button.dataset.action = 'schedule';
+  listeners.click(click);
+  assert.deepEqual(calls, ['delete','account','manage','task','other-schedule']);
+});
 function fixture() {
   const elements = new Map(), intervals = new Map(), timeouts = new Map();
   const calls = {created: 0, reminders: [], navigation: [], refresh: 0}, state = {user: null, trip: null};
