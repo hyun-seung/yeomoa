@@ -125,7 +125,7 @@ const getIdentity = () => identityId;
 const getView = () => loadId;
 const clearIntent = key => intents.delete(key);
 const {
-  actions: dialogActions, showDialog, closeDialog, formEnd, setBusy, syncRoleForm, formError, getOpener, rememberOpener,
+  actions: dialogActions, showDialog, closeDialog, formEnd, setBusy, syncRoleForm, formError, focusRecovery, getOpener, rememberOpener,
 } = globalThis.createYeomoaDialogs({
   state, dialog, content, button, canWrite, expired,
   syncTemplateSubmit: form => syncTemplateSubmit(form),
@@ -188,13 +188,9 @@ function loadTripScreen(path, route, current, id, identity) {
   return tripScreens.loadTripScreen(path, route, current, id, identity);
 }
 
-function showTripForm(editing = false) {
-  const trip = editing ? state.trip : null;
-  showDialog(editing ? '여행 정보 수정' : '다음 여행을 시작해요.', `<p>이름과 목적지만 정하면 돼요. 날짜는 나중에 넣어도 괜찮아요.</p><form id="trip-form" data-trip-id="${trip?.id || ''}" data-version="${trip?.version || ''}"><div class="form-fields"><label>여행 이름<input name="name" required maxlength="60" value="${esc(trip?.name)}" autocomplete="off"></label><label>국가·도시<input name="destination" required maxlength="60" value="${esc(trip?.destination)}" autocomplete="off"></label><label class="check-label"><input type="checkbox" name="undecided" ${!trip?.startDate ? 'checked' : ''}>날짜는 아직 미정이에요</label><div class="date-fields" ${!trip?.startDate ? 'hidden' : ''}><label>시작일<input type="date" name="startDate" value="${trip?.startDate || ''}" ${!trip?.startDate ? 'disabled' : 'required'}></label><label>종료일<input type="date" name="endDate" value="${trip?.endDate || ''}" ${!trip?.startDate ? 'disabled' : 'required'}></label></div></div>${formEnd(editing ? '수정 저장' : '여행 만들기')}</form>`);
-}
-
 const preparation = globalThis.createYeomoaPreparation({
-  state, dialog, canWrite, roleNames, button, formEnd, showDialog, toast, saveTemplate, api, setBusy, expired, intentKey,
+  state, dialog, canWrite, roleNames, button, formEnd, showDialog, toast, api, setBusy, expired, intentKey,
+  saveTemplate: (form, body) => tripForms.saveTemplate(form, body),
   clearPersonalIntent:()=>intents.delete('personal-template'), verifyTemplateSession,
 });
 
@@ -207,44 +203,20 @@ const tripView = globalThis.createYeomoaTripView({
 
 const itineraryUI = globalThis.createYeomoaItinerary({
   state, content, api, getIdentity: () => identityId, bookingNames, canWrite, closeMap, tripHref, tripTools,
-  heading, button, empty, reminderSettings, showDialog, closeDialog, formEnd, formError,
+  heading, button, empty, reminderSettings, showDialog, closeDialog, formEnd, formError, focusRecovery,
   setBusy, expired, toast, loadView,
 });
 
-async function saveTemplate(form,body) {
-  const id=form.dataset.tripId, identity=identityId;
-  const path=`/api/trips/${id}/task-templates`, context='templates:'+id;
-  const current=()=>form.isConnected && dialog.open && identity===identityId && state.trip?.id===id;
-  const errorBox=form.querySelector('.form-error');
-  const key=intentKey(context,path,'POST',body);
-  errorBox.textContent='';
-  setBusy(form,true);
-  try {
-    const {created,skipped}=await api(path,{method:'POST',key,body});
-    if (!current()) return;
-    intents.delete(context);
-    setBusy(form,false);
-    closeDialog();
-    tripView.resetFilter();
-    toast(`준비 항목 ${created}개를 추가했어요.`+(skipped?` 이미 있는 ${skipped}개는 건너뛰었어요.`:''));
-    if (currentRoute().screen==='home') location.hash='trip/'+id+'/prep';
-    else await loadView(true);
-  } catch(error) {
-    if (!current() || expired(error)) return;
-    if (body.personalId && (error.status===404 || error.code==='TEMPLATE_CHANGED')) {
-      form.dataset.stale='true';
-      errorBox.textContent='템플릿이 바뀌었거나 더 이상 사용할 수 없어요. 내 템플릿 목록에서 다시 선택해 주세요.';
-    } else if (error.code==='DEPARTURE_CHANGED') {
-      form.dataset.stale='true';
-      errorBox.textContent=error.message+' ';
-      const reload=document.createElement('button');
-      reload.type='button';reload.textContent='여행 새로고침';reload.className='secondary';
-      reload.onclick=()=>{closeDialog();void loadView(true);};
-      errorBox.append(reload);
-    } else errorBox.textContent=error.message;
-    setBusy(form,false);
-  }
-}
+const tripForms = globalThis.createYeomoaTripForms({
+  state, dialog, getIdentity, currentRoute, api, intentKey, clearIntent,
+  showDialog, closeDialog, formEnd, setBusy, formError, expired, toast,
+  taskBody, resetTripSearch, resetTaskFilter: tripView.resetFilter, loadView,
+});
+const conflicts = globalThis.createYeomoaConflicts({
+  state, dialog, getIdentity, currentRoute, api, setBusy, formError, historyAccessLost,
+  placeCategories, statusNames, dateRange, button, reservationDetails: reservations.conflictDetails,
+  fileSize: attachments.fileSize, latestPlan: itineraryUI.latestPlan,
+});
 
 function historyAccessLost() {
   void clearOfflineData();
@@ -279,95 +251,12 @@ const notifySessionChange = globalThis.watchYeomoaSession({
   },
 });
 
-function tripBody(form) {
-  return {name:form.elements.name.value, destination:form.elements.destination.value,
-    startDate:form.elements.undecided.checked ? null : form.elements.startDate.value,
-    endDate:form.elements.undecided.checked ? null : form.elements.endDate.value,
-    ...(form.dataset.tripId ? {version:Number(form.dataset.version)} : {})};
-}
-async function saveDomainForm(form, operation) {
-  if (form.dataset.conflict === 'true') { form.querySelector('.form-error').textContent = '최신 내용을 확인하고 다시 저장할 준비를 선택해 주세요.'; return; }
-  const identity = identityId;
-  const tripForm = form.id === 'trip-form';
-  const tripId = form.dataset.tripId;
-  const taskId = form.dataset.taskId;
-  const deleting = operation === 'delete';
-  const method = deleting ? 'DELETE' : (tripForm ? tripId : taskId) ? 'PUT' : 'POST';
-  const path = tripForm ? '/api/trips' + (tripId ? '/' + tripId : '') : `/api/trips/${tripId}/tasks` + (taskId ? '/' + taskId : '');
-  const body = deleting ? {version:Number(form.dataset.version)} : tripForm ? tripBody(form) : taskBody(form);
-  const context = `${form.id}:${tripId || 'new'}:${taskId || 'new'}:${method}`;
-  const key = intentKey(context, path, method, body);
-  setBusy(form, true);
-  form.querySelector('.form-error').textContent = '저장 중이에요…';
-  try {
-    const data = await api(path, {method, body, key});
-    if (identity !== identityId || !form.isConnected) return;
-    intents.delete(context);
-    setBusy(form, false);
-    closeDialog();
-    toast(deleting ? '준비 항목을 삭제했어요.' : '저장했어요.');
-    if (tripForm && !tripId) resetTripSearch();
-    if (tripForm && !tripId) location.hash = `trip/${data.trip.id}/home`;
-    else await loadView();
-  } catch (error) {
-    if (identity === identityId && form.isConnected) { setBusy(form, false); formError(form, error); }
-  }
-}
-
-function conflictPath(form) {
-  const {tripId, placeId, taskId, reservationId, fileId} = form.dataset;
-  const trip = `/api/trips/${tripId}`;
-  if (form.id === 'place-form') return `${trip}/places/${placeId}`;
-  if (form.id === 'task-form') return `${trip}/tasks/${taskId}`;
-  if (!reservationId) return trip;
-  const booking = `${trip}/reservations/${reservationId}`;
-  return fileId ? `${booking}/attachments/${fileId}` : booking;
-}
-
-function conflictDetails(data, item) {
-  if (data.place) return `${esc(placeCategories[item.category])}<br>주소: ${esc(item.address || '미입력')}<br>Google Place ID: ${esc(item.googlePlaceId || '연결 없음')}`;
-  if (data.reservation) return reservations.conflictDetails(item);
-  if (data.attachment) return `${esc(item.mime)} · ${attachments.fileSize(item.size)}`;
-  if (data.task) {
-    const assignee = state.members.find(member => member.id === item.assigneeId);
-    const scope = item.scope === 'private' ? '나만 보기' : '공동';
-    return `${statusNames[item.status]} · ${item.dueDate || '기한 없음'} · ${scope}<br>담당: ${esc(assignee?.displayName || '지정 안 함')}`;
-  }
-  return `${esc(item.destination)}<br>${esc(dateRange(item))}`;
-}
-
-async function latest(form) {
-  if (form.id === 'itinerary-form') return itineraryUI.latestPlan(form);
-  const identity = identityId;
-  const path = conflictPath(form);
-  setBusy(form, true);
-  try {
-    const data = await api(path);
-    if (identity !== identityId || !form.isConnected) return;
-    const item = data.place || data.task || data.trip || data.reservation || data.attachment;
-    form.dataset.latestVersion = item.version;
-    const box = form.querySelector('.conflict-box');
-    const details = conflictDetails(data, item);
-    box.innerHTML = `<h3>최신 저장 내용 · 버전 ${item.version}</h3><p>${esc(item.title || item.name)}<br>${details}</p><p>입력 칸은 바꾸지 않았어요. 최신 내용을 참고해 직접 수정한 뒤 저장하세요. 삭제를 원하면 최신 내용을 확인하고 삭제를 다시 선택하세요.</p>${button('adopt-version','이 버전 기준으로 내 입력 저장 준비','secondary')}`;
-    form.querySelector('.form-error').textContent = '';
-  } catch (error) {
-    if (identity !== identityId || !form.isConnected) return;
-    if (form.id === 'trip-form' && [403, 404].includes(error.status) &&
-        form.dataset.tripId === state.trip?.id && currentRoute().tripId === state.trip?.id) {
-      return historyAccessLost();
-    }
-    formError(form, error);
-  }
-  finally { if (form.isConnected) setBusy(form, false); }
-}
-
-
 function toast(message) { shellUI.toast(message); }
 
 const placeView = globalThis.createYeomoaPlaceView({
   state, content, placeWrites, getIdentity, getMaps: () => globalThis.YeomoaMaps,
   canWrite, api, expired, toast, button, heading, esc, atlasLink, tripHref, placeCategories,
-  showDialog, closeDialog, formEnd, setBusy, formError, intentKey, clearIntent,
+  showDialog, closeDialog, formEnd, setBusy, formError, focusRecovery, intentKey, clearIntent,
   loadView, itineraryUI, placeList, icon,
 });
 
@@ -441,14 +330,7 @@ function changeField(field) {
   } else if (field.id === 'maps-day' && field.validity.valid && field.value) {
     itineraryUI.day = field.value;
     renderPlaces();
-  } else if (field.name === 'undecided') {
-    const fields = field.form.querySelector('.date-fields');
-    fields.hidden = field.checked;
-    for (const input of fields.querySelectorAll('input')) {
-      input.disabled = field.checked;
-      input.required = !field.checked;
-    }
-  }
+  } else if (field.name === 'undecided') tripForms.changeDates(field);
 }
 
 function handleLink(event) {
@@ -489,7 +371,7 @@ globalThis.bindYeomoaActions({
   forms: {
     'member-exit-form': members.saveMemberExit,
     'transfer-form': members.saveTransfer,
-    'trip-form': saveDomainForm, 'task-form': saveDomainForm,
+    'trip-form': tripForms.save, 'task-form': tripForms.save,
     'reservation-form': reservations.saveReservation,
     'place-form': savePlace, 'itinerary-form': itineraryUI.savePlan,
     'file-delete-form': attachments.confirmFileDelete,
@@ -514,7 +396,7 @@ globalThis.bindYeomoaActions({
     retry: () => loadView(true), 'retry-resource': retryResource,
     'quick-add': forEditor(() => travel.quick()),
     more: () => { if (state.trip) travel.more(); },
-    'create-trip': () => showTripForm(), 'edit-trip': forEditor(() => showTripForm(true)),
+    'create-trip': () => tripForms.showTripForm(), 'edit-trip': forEditor(() => tripForms.showTripForm(true)),
     'task-templates': () => showTaskTemplates(),
     'add-task': forEditor(() => showTaskForm()),
     'edit-task': forEditor(target => showTaskForm(target.dataset.id)),
@@ -534,7 +416,7 @@ globalThis.bindYeomoaActions({
       form.querySelector('[data-google-link]').textContent = '저장하면 Google 연결을 해제해요. 이름·주소는 유지돼요.';
       target.hidden = true;
     },
-    latest: (target, form) => latest(form),
+    latest: (target, form) => conflicts.latest(form),
   },
   fallback(action, target, form) {
     if (itineraryUI.handles(action)) return itineraryUI.act(action, target, form);

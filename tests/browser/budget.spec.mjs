@@ -57,6 +57,7 @@ test('차등 분담, 개인별 정산액과 통화별 예산 · 유실과 충돌
     await expect(weight).toHaveAttribute('aria-invalid','true');
     await submit();
     await expect(page.locator('.warning')).toContainText('9,999');
+    await expect(weight).toBeFocused();
     await expect(page.getByText('비율은 1부터 9,999까지 정수로 입력해 주세요.',{exact:true}).filter({visible:true})).toHaveCount(1);
     expect(await weight.evaluate(input=>input.scrollWidth<=input.clientWidth)).toBe(true);
     await expect(guestRow.locator('b')).toBeEmpty();
@@ -75,6 +76,7 @@ test('차등 분담, 개인별 정산액과 통화별 예산 · 유실과 충돌
     },{times:1});
     await submit();
     await expect(page.locator('form .warning')).toContainText('저장 여부');
+    await expect(page.locator('form button[type=submit]')).toBeFocused();
     await submit();
     await expect(budget).toContainText('75% 사용');
     await expect(budget).toContainText('남은 예산 10,000원');
@@ -101,10 +103,17 @@ test('차등 분담, 개인별 정산액과 통화별 예산 · 유실과 충돌
     await owner.post(base+'/expenses',{title:'기념품',spentOn:'2026-12-23',category:'shopping',payerId:owner.id,
       participantIds:[owner.id],currency:'KRW',amount:'1000',version:current.version});
     await submit();
-    await act('compare');
+    const compare = page.locator('[data-act=compare]');
+    await expect(compare).toBeFocused();
+    await page.route(base+'/expenses',route=>route.abort(),{times:1});
+    await page.keyboard.press('Enter');
+    await expect(compare).toHaveText('다시 시도');
+    await expect(compare).toBeFocused();
+    await page.keyboard.press('Enter');
     await expect(page.locator('.warning')).toContainText('40,000원');
     await expect(page.locator('.warning')).toContainText('31,000원');
     await expect(field('amount')).toHaveValue('25000');
+    await expect(field('amount')).toBeFocused();
     await submit();
     await expect(budget).toContainText('6,000원 초과');
     const viewer = await other.newPage();

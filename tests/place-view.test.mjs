@@ -33,6 +33,7 @@ function fixture(response = async () => ({})) {
     atlasLink: () => '', tripHref: screen => '#trip/trip/' + screen, placeCategories: {food: '식당', other: '기타'},
     showDialog: (title, html) => dialogs.push({title, html}), closeDialog: () => observed.closed++, formEnd: () => '',
     setBusy: (form, busy) => { form.busy = busy; }, formError: (form, error) => observed.errors.push(error),
+    focusRecovery: form => { observed.recovery = form; },
     intentKey: () => 'key-' + (++observed.issued), clearIntent: key => cleared.push(key), loadView: async () => observed.loaded++,
     itineraryUI, placeList: {mount() {}},
   });
@@ -82,6 +83,7 @@ test('5xx와 시간 제한은 요청을 보존하고 권한·충돌 응답은 �
     const uncertain = error.status === 503 || error.code === 'REQUEST_TIMEOUT';
     assert.equal(f.entries.size, uncertain ? 1 : 0);
     assert.equal(f.observed.errors.length, uncertain ? 0 : 1);
+    assert.equal(f.observed.recovery, uncertain ? f.form : undefined);
     if (!uncertain) {
       assert.equal(f.form.dataset.pending, 'false');
       assert.ok(f.controls.every(control => !control.disabled));

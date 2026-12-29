@@ -24,6 +24,13 @@ test('계정 관리, 여행 생성·복제·보관·삭제, 준비와 예약·�
   };
 
   await page.goto('/');
+  await fill('username','focus-test');
+  await fill('password',randomUUID());
+  await page.route('/api/login',route=>route.fulfill({
+    status:401, json:{error:{code:'INVALID_CREDENTIALS',message:'로그인 정보 확인'}}
+  }),{times:1});
+  await page.locator('#auth-form [type=submit]').press('Enter');
+  await expect(page.locator('#auth-form [name=password]')).toBeFocused();
   await action('auth-switch');
   await fill('displayName', '테스트 동행');
   await fill('username', 'ci-' + randomUUID());

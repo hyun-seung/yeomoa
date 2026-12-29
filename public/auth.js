@@ -34,7 +34,13 @@ globalThis.createYeomoaAuth = ({
       ui.notice = '';
       await loadView(true);
     } catch (error) {
-      if (form.isConnected) { setBusy(form, false); form.querySelector('.form-error').textContent = error.message; }
+      if (identity !== getIdentity() || !form.isConnected) return;
+      setBusy(form, false);
+      form.querySelector('.form-error').textContent = error.message;
+      if (document.activeElement === document.body) {
+        const target = error.code === 'INVALID_CREDENTIALS' ? form.elements.password : form.querySelector('[type=submit]');
+        target.focus();
+      }
     }
   }
 

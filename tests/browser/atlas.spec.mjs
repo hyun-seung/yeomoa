@@ -44,6 +44,18 @@ test('여행 동선과 비공개 방문 지도, 횟수와 재시도', async ({pa
   await expect(page.locator('.trip-name')).toHaveText('동해안 <가을> 여행');
   await expect(page.locator('.pin')).toHaveCount(3);
   await snap('route');
+  const canvas = page.locator('#map');
+  const layer = page.locator('#paper g');
+  const initial = await layer.getAttribute('transform');
+  await canvas.press('=');
+  await expect(page.locator('[data-act=out]')).toBeEnabled();
+  const zoomed = await layer.getAttribute('transform');
+  expect(zoomed).not.toBe(initial);
+  await canvas.press('ArrowRight');
+  await expect(layer).not.toHaveAttribute('transform', zoomed);
+  await act('fit');
+  await expect(layer).toHaveAttribute('transform', initial);
+  await expect(page.locator('[data-act=out]')).toBeDisabled();
   await page.locator('#panel [data-step="3"]').click();
   await act('locate');
   await page.locator('#where').selectOption('26');
@@ -120,9 +132,11 @@ test('여행 동선과 비공개 방문 지도, 횟수와 재시도', async ({pa
     }
     await route.continue();
   });
-  await act('visit');
-  await act('retry');
+  await page.locator('[data-act=visit]').press('Enter');
+  await expect(page.locator('[data-act=retry]')).toBeFocused();
+  await page.keyboard.press('Enter');
   await expect(page.locator('.summary')).toContainText('3 / 4');
+  await expect(page.locator('[data-act=visit]')).toBeFocused();
   await page.locator('#panel [data-step="2"]').click();
   const marks=(await (await api.get('/api/atlas')).json()).marks;
   const mark=marks.find(m=>m.label==='속초');
@@ -134,6 +148,7 @@ test('여행 동선과 비공개 방문 지도, 횟수와 재시도', async ({pa
   await act('close');
   await act('visit');
   await expect(page.locator('#status')).toContainText('다른 변경');
+  await expect(page.locator('[data-act=reload]')).toBeFocused();
   await act('reload');
   await expect(page.locator('.summary')).toContainText('2 / 4');
   await page.goto('/#trips');
@@ -145,9 +160,19 @@ test('여행 동선과 비공개 방문 지도, 횟수와 재시도', async ({pa
   }
   await page.goto('/#trip/'+duplicated+'/map');
   await page.locator('.atlas-link').click();
-  await page.locator('[data-cluster]').click();
-  await page.locator('dialog').getByRole('button',{name:/바다 카페/}).click();
+  const pin = page.locator('[data-cluster]');
+  for (const label of [/해변 산책/, /바다 카페/]) {
+    await pin.press('Enter');
+    await page.locator('dialog').getByRole('button',{name:label}).press('Enter');
+    await expect(pin).toBeFocused();
+    await expect(pin).toHaveAccessibleName(label);
+    await page.keyboard.press('ArrowDown');
+    await expect(pin).toBeFocused();
+    await page.keyboard.press('=');
+    await expect(pin).toBeFocused();
+  }
   await expect(page.locator('#info')).toContainText('바다 카페');
+  await expect(page.locator('[data-cluster]')).toHaveAccessibleName(/2개 지점 선택, 바다 카페/);
   await act('visit');
   await expect(page.locator('#info .visited')).toBeVisible();
   await act('past');
@@ -233,5 +258,6 @@ test('내보내기 범위, 원문, 통신 실패, 취소, 계정 변경',async (
   await open();
   await expect(page.locator('#status')).toContainText('접근할 수 없어요');
   await expect(page.locator('.visit-preview')).toHaveCount(0);
+  await expect(page.locator('#points > *, #paper > *')).toHaveCount(0);
   expect(downloads).toBe(2);
 });

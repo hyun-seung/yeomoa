@@ -2,7 +2,7 @@
 
 globalThis.createYeomoaItinerary = function({
   state, content, api, getIdentity, bookingNames, canWrite, closeMap, tripHref, tripTools,
-  heading, button, empty, reminderSettings, showDialog, closeDialog, formEnd, formError,
+  heading, button, empty, reminderSettings, showDialog, closeDialog, formEnd, formError, focusRecovery,
   setBusy, expired, toast, loadView,
 }) {
   const {esc, icon, shiftDay} = globalThis.YeomoaPresentation;
@@ -145,7 +145,10 @@ globalThis.createYeomoaItinerary = function({
       if(!uncertain){pendingItineraryWrites.delete(trip);writes.persist();}
       if(!form.isConnected)return;
       setBusy(form,false);
-      if(uncertain)showPendingPlan(pending);
+      if(uncertain) {
+        showPendingPlan(pending);
+        focusRecovery(document.querySelector('#itinerary-form'));
+      }
       else if(form.dataset.pending==='true') {
         // A definitive rejection of a restored request keeps its draft available for explicit reapplication.
         if(expired(error))return;

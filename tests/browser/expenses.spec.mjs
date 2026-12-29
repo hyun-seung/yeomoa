@@ -85,9 +85,11 @@ test('여행 경비 공유, 응답 유실과 충돌, 통화별 부분 정산, �
       await expect(notice).toContainText('경비를 불러오지 못했어요.');
       await expect(page.locator('#book')).toBeEmpty();
       await expect(page.locator('dialog')).not.toBeVisible();
-      await refresh.click();
+      await expect(refresh).toBeFocused();
+      await page.keyboard.press('Enter');
     }
     await expect(page.locator('.ticket')).toContainText('38,000원');
+    await expect(page.locator('#book [data-act=refresh]')).toBeFocused();
     await expect(notice).toHaveText('지출을 수정했어요.');
     page.off('request',trackWrites);
     expect(writes).toEqual(['PUT']);

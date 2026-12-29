@@ -34,6 +34,8 @@ final class StaticAssets {
             case "/auth.js" -> "static/auth.js";
             case "/place-view.js" -> "static/place-view.js";
             case "/trip-view.js" -> "static/trip-view.js";
+            case "/trip-forms.js" -> "static/trip-forms.js";
+            case "/conflicts.js" -> "static/conflicts.js";
             case "/permissions.js" -> "static/permissions.js";
             case "/app-shell.js" -> "static/app-shell.js";
             case "/trip-screens.js" -> "static/trip-screens.js";
@@ -48,9 +50,13 @@ final class StaticAssets {
             case "/expenses.css" -> "static/expenses.css";
             case "/export.js" -> "static/export.js";
             case "/expense-export.js" -> "static/expense-export.js";
+            case "/expense-split.js" -> "static/expense-split.js";
+            case "/expense-view.js" -> "static/expense-view.js";
             case "/expenses.js" -> "static/expenses.js";
             case "/atlas.html" -> "static/atlas.html";
             case "/atlas.css" -> "static/atlas.css";
+            case "/atlas-regions.js" -> "static/atlas-regions.js";
+            case "/atlas-map.js" -> "static/atlas-map.js";
             case "/atlas.js" -> "static/atlas.js";
             case "/atlas-geo.js" -> "static/atlas-geo.js";
             case "/maps.js" -> "static/maps.js";

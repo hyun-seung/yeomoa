@@ -1,7 +1,7 @@
 globalThis.createYeomoaPlaceView = ({
   state, content, placeWrites, getIdentity, getMaps, canWrite, api, expired,
   toast, button, heading, esc, atlasLink, tripHref, placeCategories,
-  showDialog, closeDialog, formEnd, setBusy, formError, intentKey, clearIntent,
+  showDialog, closeDialog, formEnd, setBusy, formError, focusRecovery, intentKey, clearIntent,
   loadView, itineraryUI, placeList, icon,
 }) => {
   const pendingPlaceWrites = placeWrites.entries;
@@ -105,7 +105,11 @@ async function savePlace(form,operation) {
   } catch(error) {
     if(identity!==getIdentity() || pendingPlaceWrites.get(context)!==pending)return;
     if(error.code==='NETWORK'||error.status>=500||error.code==='REQUEST_TIMEOUT') {
-      if(form.isConnected){setBusy(form,false);lockPendingPlace(form);}
+      if(form.isConnected){
+        setBusy(form,false);
+        lockPendingPlace(form);
+        focusRecovery(form);
+      }
     } else {
       pendingPlaceWrites.delete(context);placeWrites.persist();
       if(!form.isConnected)return;

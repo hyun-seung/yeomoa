@@ -10,16 +10,20 @@
 
 기본 여행 API의 대기 한도는 읽기 20초, 쓰기 75초다. 장소와 일정 저장 중 연결이 끊기거나 408·서버 오류가 오면 원래 본문과 키를 유지한다. 사용자가 다시 확인할 때 새 전송을 구분해 이전 응답이 재시도 화면을 잠그지 않도록 한다. 전송이 이미 끝났다면 목록을 새로 읽는다.
 
-- `home.js`는 기기 날짜에 따라 요약에 필요한 목록을 선택하고 티켓·오늘 일정·준비·예약을 표시한다. `travel.js`는 여행 메뉴와 빠른 추가, 방문 기록·경비·정산 카드를, `travel.css`는 해당 화면의 반응형 배치를 맡는다. 통화 표시·예산 사용률·정산 방향은 `presentation.js`에서 `expenses.js`와 공유한다.
+- `home.js`는 기기 날짜에 따라 요약에 필요한 목록을 선택하고 티켓·오늘 일정·준비·예약을 표시한다. `travel.js`는 여행 메뉴와 빠른 추가, 방문 기록·경비·정산 카드를, `travel.css`는 해당 화면의 반응형 배치를 맡는다. 통화 표시·예산 사용률·정산 방향은 `presentation.js`에서 경비 화면과 공유한다.
+- `atlas-regions.js`는 지역 추정·방문 집계·일정과 방문 기록 결합을 맡는다. `atlas-map.js`는 지도 배경과 핀·확대·이동을 처리하고 그릴 때마다 현재 선택을 읽는다. `atlas.js`가 여행과 지점 선택, 기록 조회·저장·재시도, 내보내기를 관리한다.
+- `expense-split.js`는 최소 화폐 단위로 금액을 검증하고 분담액을 계산한다. `expense-view.js`는 조회한 내역과 사용자·통화를 기준으로 목록·정산·입력 양식·비교 화면을 만든다. `expenses.js`는 입력값과 저장 요청, 충돌 후 재확인, 재시도 키를 관리한다.
 - `reservations.js`는 예약 목록·상세·입력과 충돌 시 최신 값 표시를, `attachments.js`는 첨부파일과 업로드 재시도 대기열을 맡는다. 열람자로 변경되면 전송을 멈추고 재시도 키는 보존한다.
 - `members.js`는 동행자와 권한·인계·탈퇴를, `invitations.js`는 초대 링크 생성·참여·취소를 맡는다. `history.js`는 변경 이력과 읽음 상태를 관리한다.
-- `dialogs.js`는 대화상자 열기·닫기, 포커스 복귀, 저장 중 상태와 권한에 따른 입력 제한을 관리한다.
+- `dialogs.js`는 대화상자 열기·닫기, 초점 복귀, 저장 중 상태와 권한에 따른 입력 제한을 관리한다. 장소·일정 저장을 재시도한 뒤 입력 양식을 복구할 때도 현재 권한을 적용한다. 초점이 사라지면 `focusRecovery`가 충돌 시 비교 버튼으로, 준비 항목 삭제 실패 시 삭제 취소로, 편집 권한을 잃으면 취소로 안내한다.
 - `auth.js`는 로그인·가입 화면과 전환 상태, 인증 요청·로그아웃을 맡는다. `navigation.js`는 주소 해석과 화면 전환의 시작·완료·오류·포커스를 관리한다. `app.js`는 각 여행 탭에 맞는 기능 모듈을 호출한다. 계정·화면 번호는 현재 값을 읽는 콜백으로 전달해 늦은 응답을 걸러 낸다.
 - `account.js`는 내 계정 메뉴와 표시 이름·비밀번호 변경, 탈퇴 미리보기·관리자 인계를 처리한다. 계정 번호를 현재 값으로 확인하며, 비밀번호·탈퇴 요청은 멱등 키나 저장된 재시도 입력으로 남기지 않는다.
 - `trip-list.js`는 내 여행 목록과 검색·분류, 보관·복제·삭제 화면과 요청을 맡는다. 계정 초기화·여행 생성·복제·탈퇴 시 `app.js`가 검색 상태 초기화를 연결한다. 검색 입력과 분류 전환은 입력 노드를 유지한 채 결과만 갱신한다.
 - `trip-screens.js`는 여행 탭별 자료 조회·부분 실패 표시·일정/장소 선택 진입을 맡는다. 계정·화면·여행이 달라진 응답과 늦은 초점 이동을 걸러 낸다. 준비 항목 필터 초기화와 실제 화면 렌더링은 `app.js`에서 콜백으로 연결한다.
 - `app-shell.js`는 제목·헤더·계정/저장 링크와 변경 건수, 안내 메시지 및 표시용 타이머를 맡는다. 알림 조회와 권한·응답 순서 검사는 `permissions.js`가 맡고 `app.js`가 갱신 함수를 연결한다. 로그아웃과 기능 해제 시 표시 모듈이 조회 타이머를 중지한다.
 - `place-view.js`는 장소 화면의 지도·날짜·입력 폼과 저장 재확인을 맡는다. `places.js`는 목록 검색·종류 필터·투표를 담당한다. 두 화면은 같은 여행 상태와 대기 요청 저장소를 공유하고, 화면 이동·계정 초기화에서 `app.js`가 지도 종료를 연결한다.
+- `trip-forms.js`는 여행 입력과 날짜 미정 전환, 여행·준비 항목 저장, 준비 항목 삭제, 템플릿 적용 요청을 맡는다. 응답이 끊겼을 때 같은 탭에서 새로고침 없이 같은 입력으로 바로 재시도하면 메모리에 남은 요청 키를 재사용한다. 저장 중 계정이 바뀌었거나 폼이 닫히거나 교체되면 응답으로 현재 화면을 바꾸지 않는다.
+- `conflicts.js`는 여행·준비·장소·예약·첨부의 최신 내용을 조회해 입력값 옆에 보여 준다. 기준 버전은 사용자가 직접 선택할 때 `dialogs.js`가 변경하며, 저장과 삭제는 다시 확인한다. 일정 충돌은 `itinerary.js`의 전용 비교를 사용한다.
 - `trip-view.js`는 준비·요약 화면의 조합, 준비 상태 필터와 담당 표시, 자료별 로딩·실패 안내를 맡는다. 항목·폼은 `preparation.js`, 여행 요약은 `home.js`, 자료 조회는 `trip-screens.js`를 사용한다. 계정 초기화는 필터·담당 표시를 모두 초기화하고, 템플릿 적용·항목 바로가기는 필터만 초기화한다.
 - `permissions.js`는 여행 권한 재확인·읽기 전용 전환과 목록의 변경 건수 갱신을 맡는다. 성공과 거절 모두 계정·화면·여행 주소와 요청 순서를 확인한다. `session.js`는 편집 창·동행 목록·이력 등에서 먼저 시작한 조회가 여행 재조회 성공보다 늦게 거절되면 `STALE_ACCESS`로 구분한다. 개별 예약이나 파일 누락은 이 규칙을 적용하지 않는다.
 - `session.js`의 `clearTripData`는 탭 이동 시 표시 자료만 비운다. `createYeomoaSessionCleanup`은 계정 초기화와 여행 접근 상실 시 이전 응답을 무효화하고 열린 창과 첨부 대기를 정리한다. `pending.js`의 `discardTrip`은 해당 여행의 장소·일정 재시도만 지운다. 기기 보관함은 별도이며 접근 상실 시 `app.js`가 기존처럼 전체 사본 삭제를 요청한다.
@@ -42,7 +46,7 @@ V7 → V16 전환만 검증하려면 `npm run test:upgrade`를 사용한다. [�
 
 로컬 Spring V16의 [내 템플릿](api/first-slice.md#내-템플릿-v16)은 `PersonalTemplates`가 계정별로 관리하고 여행에 추가할 때는 기존 `PreparationService`를 거친다. 화면은 `public/preparation.js`에 있다. `npm run verify`에 `PersonalTemplatesTest`와 `tests/browser/personal-templates.spec.mjs`가 포함된다.
 
-로컬 Spring V15의 [분담과 예산](api/expenses.md)은 `public/expenses.js`와 `ExpenseService`에서 처리한다. `npm run verify`에 PostgreSQL `ExpensesTest`와 데스크톱·모바일 `tests/browser/budget.spec.mjs`가 포함된다.
+로컬 Spring V15의 [분담과 예산](api/expenses.md)은 위 경비 화면 모듈과 `ExpenseService`에서 처리한다. `npm run verify`에 PostgreSQL `ExpensesTest`와 데스크톱·모바일 `tests/browser/budget.spec.mjs`가 포함된다.
 
 로컬 Spring V14의 [동행자 장소 투표](api/places.md#동행자-투표)는 장소 목록에서 확인한다. 화면 코드는 `public/places.js`, `public/itinerary.js`, `public/pending.js`로 나뉜다. `npm run verify`는 PostgreSQL의 `PlaceVoteTest`와 데스크톱·모바일 `tests/browser/votes.spec.mjs`를 포함한다. 맥 미니 배포 전이다.
 

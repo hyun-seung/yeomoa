@@ -94,7 +94,9 @@ test('화면 번호가 같아도 계정이 달라지면 이전 요청의 결과�
 
 function authFixture(fail = false) {
   const calls = [], state = {}, error = {}, content = {innerHTML: '', querySelector: () => ({focus() {}})};
-  const context = {location: {hash: 'old'}};
+  const body = {};
+  const context = {location: {hash: 'old'}, document: {body, activeElement: body}};
+  const submit = {focus() {context.document.activeElement = submit;}};
   runInNewContext(read('auth.js'), context);
   const auth = context.createYeomoaAuth({
     getIdentity: () => 1,
@@ -109,8 +111,9 @@ function authFixture(fail = false) {
     applySession: data => { calls.push('apply'); state.user = data.user; },
     loadView: async () => calls.push('load'), expired: () => false, toast: message => calls.push(message),
   });
-  const form = {isConnected: true, elements: {username: {value: 'synthetic'}, password: {value: 'synthetic-password'}, displayName: {value: '동행'}}, querySelector: () => error};
-  return {auth, form, error, state, content, context, calls};
+  const form = {isConnected: true, elements: {username: {value: 'synthetic'}, password: {value: 'synthetic-password'}, displayName: {value: '동행'}},
+    querySelector: selector => selector === '[type=submit]' ? submit : error};
+  return {auth, form, error, state, content, context, calls, submit};
 }
 
 test('로그인·가입 전환과 성공 후 정리 순서 및 CSRF 갱신을 보존한다', async () => {
@@ -134,6 +137,12 @@ test('인증 실패 시 연결된 입력을 풀고 로그아웃 성공·실패 �
   await failed.auth.submit(failed.form);
   assert.equal(failed.form.busy, false);
   assert.equal(failed.error.textContent, '연결 실패');
+  assert.equal(failed.context.document.activeElement, failed.submit);
+  const other = {};
+  const retry = failed.auth.submit(failed.form);
+  failed.context.document.activeElement = other;
+  await retry;
+  assert.equal(failed.context.document.activeElement, other);
   for (const failure of [false, true]) {
     const fixture = authFixture(failure), target = {};
     await fixture.auth.logout(target);

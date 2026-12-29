@@ -38,7 +38,8 @@ test('게이트웨이의 요약 모듈과 API 경로', async ({ request }) => {
   expect((await head.body()).length).toBe(0);
   const source = await readFile(new URL('../../public/home.js', import.meta.url));
   expect((await home.body()).equals(source)).toBe(true);
-  for (const file of ['travel.css','travel.js','expense-export.js']) {
+  for (const file of ['travel.css','travel.js','expense-export.js',
+    'atlas-regions.js','atlas-map.js','expense-split.js','expense-view.js']) {
     const response = await request.get('/'+file);
     expect(response.status()).toBe(200);
     expect(await response.text()).toBe(await readFile(new URL('../../public/'+file, import.meta.url),'utf8'));
@@ -47,7 +48,7 @@ test('게이트웨이의 요약 모듈과 API 경로', async ({ request }) => {
   const session = await request.get('/session.js');
   expect(session.status()).toBe(200);
   expect(await session.text()).toBe((await readFile(new URL('../../public/session.js', import.meta.url), 'utf8')).replaceAll('/api/', '/yeomoa/api/'));
-  for (const file of ['auth.js', 'navigation.js', 'account.js', 'trip-list.js', 'trip-screens.js', 'app-shell.js', 'place-view.js', 'trip-view.js', 'permissions.js']) {
+  for (const file of ['auth.js', 'navigation.js', 'account.js', 'trip-list.js', 'trip-screens.js', 'app-shell.js', 'place-view.js', 'trip-view.js', 'trip-forms.js', 'conflicts.js', 'permissions.js']) {
     const response = await request.get('/' + file);
     expect(response.status()).toBe(200);
     expect(await response.text()).toBe((await readFile(new URL('../../public/' + file, import.meta.url), 'utf8')).replaceAll('/api/', '/yeomoa/api/'));
@@ -169,6 +170,7 @@ for (const { resource, tab, action, field, label, list } of [
     await form.locator('[name=' + field + ']').fill(label);
     await submit.click();
     await expect(form).toHaveAttribute('data-pending', 'true');
+    await expect(submit).toBeFocused();
     await page.reload();
     const resume = page.locator('[data-action=resume-' + action + ']');
     await resume.click();
@@ -183,5 +185,111 @@ for (const { resource, tab, action, field, label, list } of [
     await expect(resume).toHaveCount(0);
     const data = await (await context.request.get(path)).json();
     expect(data[list].map(row => row[field])).toEqual([label]);
+
+    // Simulate a lost edit response and a downgrade before the retry.
+    // The permission refresh also fails, so the 403 must stand on its own.
+    await page.locator('[data-action=edit-' + action + ']').first().click();
+    const draft = label + ' 변경';
+    await form.locator('[name=' + field + ']').fill(draft);
+    const methods = [];
+    await page.route(prefix + '/trips/' + trip.id, route => route.abort());
+    await page.route(path + '/' + data[list][0].id, route => {
+      methods.push(route.request().method());
+      if (methods.length === 1) return route.abort();
+      return route.fulfill({status:403,json:{error:{code:'READ_ONLY',message:'열람자 권한'}}});
+    });
+    await submit.press('Enter');
+    await expect(form).toHaveAttribute('data-pending','true');
+    await expect(submit).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(form.locator('.form-error')).toContainText('열람자 권한');
+    await expect(form.locator('[name=' + field + ']')).toHaveValue(draft);
+    await expect(submit).toBeDisabled();
+    await expect(form.locator('[data-action=delete-' + action + ']')).toBeDisabled();
+    await expect(form.locator('[name=operation]')).toBeDisabled();
+    await expect(form.locator('[data-action=close]')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(form).toHaveCount(0);
+    expect(methods).toEqual(['PUT','PUT']);
   });
 }
+
+test('여행·준비 충돌 비교 후 입력과 초점을 유지하고, 응답이 끊기면 같은 저장을 재시도한다', async ({page, context, baseURL}) => {
+  const post = await register(context, baseURL);
+  const dates = {startDate:null, endDate:null};
+  const {trip} = await post(prefix + '/trips', {name:'기존 여행', destination:'부산', ...dates});
+  const tripPath = prefix + '/trips/' + trip.id;
+  const details = {status:'todo', scope:'shared', dueDate:null, assigneeId:null};
+  const {task} = await post(tripPath + '/tasks', {name:'기존 할 일', ...details});
+  const taskPath = tripPath + '/tasks/' + task.id;
+
+  async function compare(form, path, remote, draft) {
+    const input = form.locator('[name=name]');
+    const submit = form.locator('button.primary[type=submit]');
+    await input.fill(draft);
+    await post(path, remote, 'PUT');
+    await submit.click();
+    await expect(form.locator('[data-action=latest]')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(form.locator('.conflict-box')).toContainText(remote.name);
+    await expect(input).toHaveValue(draft);
+    await expect(form).toHaveAttribute('data-version', String(remote.version));
+    await expect(form.locator('[data-action=adopt-version]')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue(draft);
+    await expect(form).toHaveAttribute('data-version', String(remote.version + 1));
+    return submit;
+  }
+
+  await page.goto('/#trip/' + trip.id + '/home');
+  await page.locator('[data-action=edit-trip]:visible').first().click();
+  const tripSave = await compare(page.locator('#trip-form'), tripPath, {
+    name:'다른 편집자의 여행', destination:'부산', version:trip.version, ...dates,
+  }, '내 여행 이름');
+  await tripSave.click();
+  await expect(page.locator('.trip-name h1')).toHaveText('내 여행 이름');
+
+  await page.goto('/#trip/' + trip.id + '/prep');
+  await page.locator('li.task [data-action=edit-task]').click();
+  const form = page.locator('#task-form');
+  const taskSave = await compare(form, taskPath, {
+    name:'다른 편집자의 준비', version:task.version, ...details,
+  }, '나의 준비');
+  const attempts = [];
+  await page.route(taskPath, async route => {
+    const request = route.request();
+    if (request.method() !== 'PUT') return route.continue();
+    attempts.push({key:request.headers()['idempotency-key'], body:request.postData()});
+    if (attempts.length > 1) return route.continue();
+    const response = await route.fetch();
+    expect(response.status()).toBe(200);
+    await route.abort();
+  });
+  await taskSave.click();
+  await expect(form.locator('.form-error')).toContainText('같은 입력');
+  await taskSave.click();
+  await expect(page.locator('li.task')).toHaveText([/나의 준비/]);
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0].key).toBeTruthy();
+  expect(attempts[1]).toEqual(attempts[0]);
+  const saved = await context.request.get(taskPath);
+  expect((await saved.json()).task.version).toBe(task.version + 2);
+
+  // After a failed DELETE, another Enter must not submit a PUT.
+  await page.locator('li.task [data-action=edit-task]').click();
+  await form.locator('[name=name]').fill('미저장 입력');
+  await form.locator('[data-action=delete-task]').press('Enter');
+  const methods = [];
+  await page.route(taskPath, route => {
+    methods.push(route.request().method());
+    return route.abort();
+  });
+  await form.locator('[name=operation]').press('Enter');
+  await expect(form.locator('[data-action=cancel-delete]')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(form.locator('.delete-confirm')).toBeHidden();
+  await expect(form.locator('[data-action=delete-task]')).toBeFocused();
+  await expect(form.locator('[name=name]')).toHaveValue('미저장 입력');
+  expect(methods).toEqual(['DELETE']);
+});

@@ -34,6 +34,10 @@
 
 여행 요약 모듈을 포함한 버전을 배포할 때는 먼저 게이트웨이 허용 목록에 `/home.js`, `/travel.js`, `/travel.css`를 포함한다. 새 앱 적용 후 게이트웨이 경유로 각 파일의 응답, JavaScript·CSS MIME과 패키지 원본 일치를 확인한다. 인증 후 요약과 준비 탭을 모두 열고 빠른 추가에서 일정·경비·할 일 입력 화면이 열리는지 확인한다. 이 코드 분리에는 DB 변경이 없다.
 
+여행·준비 저장 및 충돌 비교 모듈을 배포할 때는 `/trip-forms.js`와 `/conflicts.js`를 먼저 게이트웨이 허용 목록에 추가한다. 두 파일 모두 API 경로를 `/yeomoa/api/`로 변환해야 한다. `npm run test:gateway`로 여행과 준비 항목의 충돌 비교, 기준 버전 선택과 저장 응답 유실 후 재시도를 확인한다.
+
+방문 지도 배포 시 `atlas.html`, `atlas.js`, `atlas-geo.js`, `atlas-regions.js`, `atlas-map.js`, `atlas.css`와 게이트웨이 허용 목록을 함께 갱신한다. 지도와 경비의 새 모듈은 `npm run test:gateway`에서 패키지 경유 응답을 원본과 대조한다.
+
 ## V16 내 템플릿 · 로컬
 
 `V16__personal_task_templates.sql`은 사용자별 템플릿을 저장하는 `personal_task_templates` 테이블을 추가한다. 기존 준비 항목을 복제하거나 변경하지 않는다. 계정 탈퇴 때 원본을 삭제하며, 여행을 지워도 계정의 템플릿은 남는다. 새 테이블이 존재할 때만 백업·검증 행 수 목록에 포함한다. 자동 백업 설정은 변경하지 않는다.
@@ -44,7 +48,7 @@
 
 `V15__expense_splits_and_budgets.sql`은 기존 지출에 균등 분담을 기본으로 지정하고 개인별 비율과 `trip_budgets`를 추가한다. 저장된 분담액은 재계산하지 않는다. 백업 건수 검사는 새 테이블이 있을 때만 포함한다. 백업 일정은 변경하지 않는다.
 
-배포 시 `expenses.html`, `expenses.js`, `expense-export.js`, `expenses.css`와 게이트웨이의 정적 파일 허용 목록을 함께 반영한다. 기존 여행의 지출액·부담액이 같은지, 경비 조회에 `budgets`가 있는지 확인한다. 이전 서버는 차등 분담을 인식하지 못하므로 V15에서 쓰기를 시작한 후 이전 서버만 단독으로 되돌리지 않는다.
+배포 시 `expenses.html`, `expenses.js`, `expense-view.js`, `expense-split.js`, `expense-export.js`, `expenses.css`와 게이트웨이의 정적 파일 허용 목록을 함께 반영한다. 기존 여행의 지출액·부담액이 같은지, 경비 조회에 `budgets`가 있는지 확인한다. 이전 서버는 차등 분담을 인식하지 못하므로 V15에서 쓰기를 시작한 후 이전 서버만 단독으로 되돌리지 않는다.
 
 ## V14 동행자 장소 투표 · 로컬
 

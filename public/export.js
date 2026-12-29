@@ -98,6 +98,10 @@
   }
 
   async function refresh(print = false) {
+    const restoreFocus = document.activeElement === printButton || document.activeElement === byId('retry');
+    function focusIfLost(target) {
+      if (restoreFocus && document.activeElement === document.body) target.focus();
+    }
     const previous = print && data ? preview(data) : '';
     clear();
     byId('retry').hidden = true;
@@ -122,6 +126,7 @@
         byId('back').href = '/#trips';
         byId('back').textContent = '← 내 여행';
         notice.textContent = response.status === 401 ? '내 여행에서 다시 로그인해 주세요.' : '여행을 찾을 수 없거나 열람 권한이 없어요.';
+        focusIfLost(byId('back'));
         return;
       }
       if (!response.ok) throw new Error('export');
@@ -133,9 +138,7 @@
       document.title = 'Yeomoa · ' + next.trip.name;
       const changed = print && previous !== html;
       render(html, changed && html ? '내용이 바뀌었어요. 미리보기를 확인한 뒤 다시 저장해 주세요.' : '');
-      if (changed && document.activeElement === document.body) {
-        (html ? printButton : plans).focus();
-      }
+      focusIfLost(html ? printButton : plans);
       if (print && html && !changed) {
         if (typeof window.print === 'function') window.print();
         else notice.textContent = '이 브라우저에서 인쇄를 지원하지 않아요. 브라우저 메뉴에서 인쇄를 선택해 주세요.';
@@ -145,6 +148,7 @@
       clear();
       notice.textContent = '여행을 불러오지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요.';
       byId('retry').hidden = false;
+      focusIfLost(byId('retry'));
     } finally {
       clearTimeout(timeout);
       if (active === request) active = null;

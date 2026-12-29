@@ -13,7 +13,7 @@ import {createApp} from '../server/index.mjs';
 import {digest} from '../server/security.mjs';
 
 const presentation = await readFile(new URL('../public/presentation.js', import.meta.url), 'utf8');
-const scripts = ['reminders.js', 'preparation.js', 'pending.js', 'itinerary.js', 'places.js', 'home.js', 'travel.js', 'dialogs.js', 'history.js', 'invitations.js', 'members.js', 'attachments.js', 'reservations.js', 'session.js', 'auth.js', 'navigation.js', 'account.js', 'trip-list.js', 'trip-screens.js', 'app-shell.js', 'place-view.js', 'trip-view.js', 'permissions.js', 'app.js'];
+const scripts = ['reminders.js', 'preparation.js', 'pending.js', 'itinerary.js', 'places.js', 'home.js', 'travel.js', 'dialogs.js', 'history.js', 'invitations.js', 'members.js', 'attachments.js', 'reservations.js', 'session.js', 'auth.js', 'navigation.js', 'account.js', 'trip-list.js', 'trip-screens.js', 'app-shell.js', 'place-view.js', 'trip-view.js', 'trip-forms.js', 'conflicts.js', 'permissions.js', 'app.js'];
 const sources = await Promise.all(scripts.map(name => readFile(new URL('../public/'+name, import.meta.url), 'utf8')));
 const client = [presentation, ...sources].join('\n');
 
@@ -568,12 +568,17 @@ test('a denied trip collection clears access through the gateway, a missing item
 // Exercise the real XHR, permission refresh, queue and delete handlers without a live account.
 async function attachmentRoleFixture() {
   const source=client;
+  const body={};
+  const cancel={focus(){ctx.document.activeElement=cancel;}};
   const submit={disabled:false,dataset:{},classList:{toggle(){}}};
   const error={}, list={contains:()=>false};
   const form={id:'file-delete-form',isConnected:true,dataset:{tripId:'t',reservationId:'r',fileId:'f',version:'1'},
-    setAttribute(){},querySelectorAll:()=>[submit],querySelector:s=>s==='.form-error'?error:submit};
+    setAttribute(){},querySelectorAll:()=>[submit],
+    querySelector:s=>s==='.form-error'?error:s==='[data-action=close]'?cancel:submit};
   const dialog={open:false,addEventListener(){},querySelectorAll:()=>[form],querySelector:s=>s==='.form-error'?error:null};
   const ctx={role:'viewer',deletes:0,posts:0};
+  ctx.document={body,activeElement:body,addEventListener(){},
+    querySelector:s=>s==='#upload-queue'?list:s==='#attachment-list'?null:dialog};
   const saved=new Map();
   const sessionStorage={
     getItem:key=>saved.get(key), setItem:(key,value)=>saved.set(key,value), removeItem:key=>saved.delete(key),
@@ -592,14 +597,14 @@ async function attachmentRoleFixture() {
     state.attachments=[];
     renderShell=()=>{};
     ({state,selectFiles:attachments.selectFiles,reset:attachments.reset,refreshTripPermissions,remove:()=>attachments.confirmFileDelete(form)})
-  `,{form,sessionStorage,XMLHttpRequest:Upload,window:{addEventListener(){}},document:{addEventListener(){},
-    querySelector:s=>s==='#upload-queue'?list:s==='#attachment-list'?null:dialog},location:{hash:'#trip/t/bookings/r'},crypto:{randomUUID},
+  `,{form,sessionStorage,XMLHttpRequest:Upload,window:{addEventListener(){}},document:ctx.document,
+    location:{hash:'#trip/t/bookings/r'},crypto:{randomUUID},
     fetch:async(path,{method})=>{
       if(method==='DELETE'){ctx.deletes++;return {ok:false,status:403,json:async()=>denied};}
       if(path==='/api/trips/t' && ctx.offline)throw new Error('offline');
       return {ok:true,json:async()=>path==='/api/trips/t'?{trip:{id:'t',role:ctx.role}}:{attachments:[]}};
     }});
-  return {ctx,submit,dialog,list,...ui,
+  return {ctx,submit,cancel,dialog,list,...ui,
     queuedKeys:()=>JSON.parse(saved.get('yeomoa-upload:u:t:r')||'[]').map(entry=>entry.key)
   };
 }
@@ -629,16 +634,21 @@ test('attachment upload denial pauses the queue and hides retries until editing 
 test('open file deletion locks on downgrade and on 403, including after busy cleanup',async()=>{
   const ui=await attachmentRoleFixture();
   ui.dialog.open=true;
+  // Role updates can run before the browser blurs the disabled submitter.
+  ui.ctx.document.activeElement=ui.submit;
   await ui.refreshTripPermissions();
   assert.equal(ui.submit.disabled,true);
+  assert.equal(ui.ctx.document.activeElement,ui.cancel);
   await ui.remove();
   assert.equal(ui.ctx.deletes,0);
   ui.ctx.role='editor';
   await ui.refreshTripPermissions();
   assert.equal(ui.submit.disabled,false);
   ui.ctx.role='viewer';
+  ui.ctx.document.activeElement=ui.ctx.document.body;
   await ui.remove();
   assert.equal(ui.submit.disabled,true);
+  assert.equal(ui.ctx.document.activeElement,ui.cancel);
   await ui.remove();
   assert.equal(ui.ctx.deletes,1);
   ui.ctx.role='editor';
