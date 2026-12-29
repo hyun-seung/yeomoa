@@ -8,8 +8,6 @@ const dialog = document.querySelector('#dialog');
 const state = {user:null, csrf:'', trips:[], trip:null, tasks:[], members:[], places:[], placesEnabled:false, completion:{done:0,total:0,percent:0}, resources:{}};
 let loadId = 0;
 let identityId = 0;
-let filter = 'all';
-let showOwners = false;
 
 const intents = new Map();
 
@@ -78,8 +76,7 @@ function clearIdentity(purge=true) {
   reminders.reset();
   state.invitationManagementEnabled=false;
   placeList.reset(); state.placeVotesEnabled=false;
-  filter = 'all';
-  showOwners = false;
+  tripView.reset();
 }
 
 function expired(error) {
@@ -186,11 +183,7 @@ function resetTripSearch() { tripListUI.reset(); }
 function renderTrips() { tripListUI.render(); }
 
 const isTokyo=()=>/(^|[ ·,\/])(?:도쿄|Tokyo|東京)(?=$|[ ·,\/])/i.test(state.trip.destination);
-function resourceMessage(name,label) {
-  const resource=state.resources[name];
-  if(!resource || resource.status==='ready')return '';
-  return resource.status==='loading' ? `<p class="resource-status" role="status">${label} 불러오는 중이에요.</p>` : `<div class="resource-status resource-error" role="status"><p>${label} 불러오기에 실패했어요. ${esc(resource.message)}</p><button type="button" class="text-link" data-action="retry-resource" data-resource="${name}">${label} 다시 불러오기 ${icon('arrow')}</button></div>`;
-}
+function resourceMessage(name, label) { return tripView.resourceMessage(name, label); }
 
 function placeArt(place) {
   // These are decorative illustrations, never provider photos or evidence of a visit.
@@ -198,20 +191,7 @@ function placeArt(place) {
   const i=place.category==='cafe'?1:isTokyo()?known[place.name]:undefined;
   return i===undefined?`<span class="art generic-art" aria-hidden="true">${icon(place.category)}</span>`:`<span class="art" aria-hidden="true"><span class="photo" style="background-position:${i%4*100/3}% ${i<4?0:100}%"></span></span>`;
 }
-function renderTrip() {
-  document.querySelector('#trip-ticket').innerHTML=homeUI.ticket();
-  const prep=currentRoute().screen==='prep';
-  const tasks=prep?state.tasks.filter(t=>filter==='all'||t.status===filter):state.tasks.slice(0,5);
-  const ready=state.resources.tasks?.status==='ready';
-  const readOnly=!canWrite()?'<p class="notice">열람 권한으로 보고 있어요. 여행과 공동 정보는 변경할 수 없어요.</p>':'';
-  const taskList=resourceMessage('tasks','준비')+(ready?(tasks.length?`<ul class="tasks">${tasks.map(t=>taskRow(t,showOwners)).join('')}</ul>`:empty(state.tasks.length?'이 상태의 항목은 없어요.':'준비할 일을 추가해 보세요.','담당자를 정하지 않아도 추가할 수 있어요.')):'');
-  const templates=ready && canWrite() && state.resources.tasks.templates?.length ? button('task-templates',icon('prep')+'템플릿','secondary') : '';
-  if(prep) {
-    content.innerHTML=heading('', '출발 전 할 일','필요한 것만 적고, 끝낸 일은 체크하세요.',canWrite()?`<div class="prep-actions">${templates}${button('add-task',icon('plus')+'할 일 추가')}</div>`:'')+readOnly+deadlineSettings()+`<section class="panel focus">${ready?progressBlock():''}<div class="prep-toolbar"><div class="filter-row" aria-label="준비 상태 필터">${[['all','전체'],...Object.entries(statusNames)].map(([value,label])=>`<button class="chip" type="button" data-action="filter" data-value="${value}" aria-pressed="${filter===value}">${label}</button>`).join('')}</div><button class="secondary" type="button" data-action="owners" aria-pressed="${showOwners}">${icon('people')}담당 ${showOwners?'숨기기':'보기'}</button></div>${resourceMessage('members','동행')}${taskList}<p class="hint">내가 볼 수 있는 항목 기준 · ‘해당 없음’은 준비율에서 제외해요. 나만 보기 항목은 작성자만 볼 수 있어요.</p></section>`;
-    return;
-  }
-  content.innerHTML=readOnly+homeUI.summary({taskList,templates,progress:ready?progressBlock():''});
-}
+function renderTrip() { tripView.render(); }
 
 // Pass live getters: a request may finish after navigation or an account change.
 const getIdentity = () => identityId;
@@ -290,11 +270,16 @@ function showTripForm(editing = false) {
   showDialog(editing ? '여행 정보 수정' : '다음 여행을 시작해요.', `<p>이름과 목적지만 정하면 돼요. 날짜는 나중에 넣어도 괜찮아요.</p><form id="trip-form" data-trip-id="${trip?.id || ''}" data-version="${trip?.version || ''}"><div class="form-fields"><label>여행 이름<input name="name" required maxlength="60" value="${esc(trip?.name)}" autocomplete="off"></label><label>국가·도시<input name="destination" required maxlength="60" value="${esc(trip?.destination)}" autocomplete="off"></label><label class="check-label"><input type="checkbox" name="undecided" ${!trip?.startDate ? 'checked' : ''}>날짜는 아직 미정이에요</label><div class="date-fields" ${!trip?.startDate ? 'hidden' : ''}><label>시작일<input type="date" name="startDate" value="${trip?.startDate || ''}" ${!trip?.startDate ? 'disabled' : 'required'}></label><label>종료일<input type="date" name="endDate" value="${trip?.endDate || ''}" ${!trip?.startDate ? 'disabled' : 'required'}></label></div></div>${formEnd(editing ? '수정 저장' : '여행 만들기')}</form>`);
 }
 
-const {
-  statusNames, progressBlock, taskRow, showTaskForm, taskBody, showTaskTemplates, syncTemplateSubmit,
-} = globalThis.createYeomoaPreparation({
+const preparation = globalThis.createYeomoaPreparation({
   state, dialog, canWrite, roleNames, button, formEnd, showDialog, toast, saveTemplate, api, setBusy, expired, intentKey,
   clearPersonalIntent:()=>intents.delete('personal-template'), verifyTemplateSession,
+});
+
+const {statusNames, showTaskForm, taskBody, showTaskTemplates, syncTemplateSubmit} = preparation;
+
+const tripView = globalThis.createYeomoaTripView({
+  state, content, currentRoute, canWrite, heading, empty, button, deadlineSettings,
+  homeUI, preparation, icon, esc,
 });
 
 const itineraryUI = globalThis.createYeomoaItinerary({
@@ -317,7 +302,7 @@ async function saveTemplate(form,body) {
     intents.delete(context);
     setBusy(form,false);
     closeDialog();
-    filter='all';
+    tripView.resetFilter();
     toast(`준비 항목 ${created}개를 추가했어요.`+(skipped?` 이미 있는 ${skipped}개는 건너뛰었어요.`:''));
     if (currentRoute().screen==='home') location.hash='trip/'+id+'/prep';
     else await loadView(true);
@@ -520,7 +505,7 @@ const tripScreens = globalThis.createYeomoaTripScreens({
   state, content, tripCollections, getView, getIdentity, currentRoute, api,
   travel, homeUI, itineraryUI, reservations, placeList,
   renderTrip: () => renderTrip(), renderPlaces: day => renderPlaces(day),
-  expired, resetTaskFilter: () => { filter = 'all'; },
+  expired, resetTaskFilter: () => tripView.resetFilter(),
   localToday, isCalendarDay, activeTripDay: YeomoaPresentation.activeTripDay, empty,
 });
 
@@ -638,8 +623,8 @@ document.addEventListener('click', async event => {
   if (action==='resume-place')showPlaceForm(target.dataset.id==='new'?undefined:target.dataset.id);
   if (itineraryUI.handles(action)) return itineraryUI.act(action, target, form);
 
-  if (action === 'filter') { filter = target.dataset.value; renderTrip(); content.querySelector(`[data-value="${filter}"]`)?.focus(); }
-  if (action === 'owners') { showOwners = !showOwners; renderTrip(); content.querySelector('[data-action="owners"]')?.focus(); }
+  if (action === 'filter') tripView.selectFilter(target.dataset.value);
+  if (action === 'owners') tripView.toggleOwners();
   if (action === 'delete-task') { form.querySelector('.delete-confirm').hidden = false; form.querySelector('[name="operation"]').focus(); }
   if (action === 'delete-place') {form.querySelector('.delete-confirm').hidden=false;form.querySelector('[name="operation"]').focus();}
   if (action === 'cancel-delete') form.querySelector('.delete-confirm').hidden = true;

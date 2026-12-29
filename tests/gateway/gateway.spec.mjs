@@ -47,7 +47,7 @@ test('게이트웨이의 요약 모듈과 API 경로', async ({ request }) => {
   const session = await request.get('/session.js');
   expect(session.status()).toBe(200);
   expect(await session.text()).toBe((await readFile(new URL('../../public/session.js', import.meta.url), 'utf8')).replaceAll('/api/', '/yeomoa/api/'));
-  for (const file of ['auth.js', 'navigation.js', 'account.js', 'trip-list.js', 'trip-screens.js', 'app-shell.js', 'place-view.js']) {
+  for (const file of ['auth.js', 'navigation.js', 'account.js', 'trip-list.js', 'trip-screens.js', 'app-shell.js', 'place-view.js', 'trip-view.js']) {
     const response = await request.get('/' + file);
     expect(response.status()).toBe(200);
     expect(await response.text()).toBe((await readFile(new URL('../../public/' + file, import.meta.url), 'utf8')).replaceAll('/api/', '/yeomoa/api/'));
