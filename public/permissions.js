@@ -2,7 +2,7 @@ globalThis.createYeomoaPermissions = ({
   state, content, dialog, currentRoute, getIdentity, getView, api, expired, tripBadge,
   historyUI, applyUnread, setReminders, attachments, canWrite, renderShell, renderTrip,
   reservations, renderPlaces, itineraryUI, members, invitations, syncRoleForm, toast,
-  historyAccessLost,
+  historyAccessLost, clearOfflineData,
 }) => {
   let permissionSequence = 0;
 
@@ -65,20 +65,32 @@ globalThis.createYeomoaPermissions = ({
   async function refreshTripPermissions() {
     // A newer history count supersedes this count, never the trip access decision.
     const revision=historyUI.revision;
-    const tripId=state.trip?.id,identity=getIdentity(),view=getView(),sequence=++permissionSequence;
-    if(!tripId)return;
+    const tripId = state.trip?.id;
+    if (!tripId || currentRoute().tripId !== tripId) return;
+    const identity = getIdentity(), view = getView(), sequence = ++permissionSequence;
+    const current = () => identity === getIdentity() && view === getView() &&
+      sequence === permissionSequence && state.trip?.id === tripId && currentRoute().tripId === tripId;
+    let data;
     try {
-      const data=await api(`/api/trips/${tripId}`);
-      if(identity!==getIdentity() || view!==getView() || sequence!==permissionSequence || state.trip?.id!==tripId || currentRoute().tripId!==tripId)return;
-      if (revision===historyUI.revision) applyUnread(data.trip.unreadCount,true);
-      applyTripRole(data.trip.role);
-      setReminders(data.reminders);
-    } catch(error) {
-      if(identity===getIdentity() && view===getView() && sequence===permissionSequence && state.trip?.id===tripId) {
-        if(state.historyEnabled && (error.status===403 || error.status===404))historyAccessLost();
-        else if (!expired(error)) setReminders(null);
+      data = await api(`/api/trips/${tripId}`);
+    } catch (error) {
+      if (!current() || error.code === 'STALE_ACCESS' || expired(error)) return;
+      if (error.status === 403 || error.status === 404) {
+        if (state.historyEnabled) return historyAccessLost();
+        // Older servers have no history panel but still need to revoke offline access.
+        void clearOfflineData();
       }
+      setReminders(null);
+      return;
     }
+    if (!current()) return;
+    if (data?.trip?.id !== tripId || !['admin', 'editor', 'viewer'].includes(data.trip.role)) {
+      setReminders(null);
+      return;
+    }
+    if (revision === historyUI.revision) applyUnread(data.trip.unreadCount, true);
+    applyTripRole(data.trip.role);
+    setReminders(data.reminders);
   }
 
   function invalidate() { permissionSequence++; }

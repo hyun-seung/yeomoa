@@ -37,5 +37,17 @@ globalThis.createYeomoaPendingWrites = function(state, resource) {
     } catch { /* Ignore unreadable drafts. Never use them as server state. */ }
   }
 
-  return {entries, persist, restore, clear() { entries.clear(); persist(); }};
+  function discardTrip(tripId) {
+    if (resource === 'itinerary') {
+      entries.delete(tripId);
+    } else {
+      const prefix = 'place:' + tripId + ':';
+      for (const key of entries.keys()) {
+        if (key.startsWith(prefix)) entries.delete(key);
+      }
+    }
+    persist();
+  }
+
+  return {entries, persist, restore, discardTrip, clear() { entries.clear(); persist(); }};
 };

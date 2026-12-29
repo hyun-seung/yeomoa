@@ -12,9 +12,8 @@ let identityId = 0;
 const intents = new Map();
 
 const placeWrites = globalThis.createYeomoaPendingWrites(state, 'places');
-const pendingPlaceWrites = placeWrites.entries;
 
-const {api, applySession, clearOfflineData, tripCollections} = globalThis.createYeomoaSession({
+const {api, applySession, clearOfflineData, clearTripData, tripCollections} = globalThis.createYeomoaSession({
   state, getIdentity: () => identityId, getView: () => loadId, currentRoute,
   historyAccessLost: () => historyAccessLost(),
   handlePermissionDenial: (path, code) => handlePermissionDenial(path, code),
@@ -43,39 +42,6 @@ function intentKey(context, path, method, body) {
   return intents.get(context).key;
 }
 
-
-function clearIdentity(purge=true) {
-  homeUI.reset();
-  if(purge)void clearOfflineData();
-  historyUI.discard();
-  closeMap();
-  attachments.reset();
-  if (dialog.open) dialog.close();
-  document.querySelector('#dialog-content').replaceChildren();
-  placeWrites.clear();
-  itineraryUI.reset();
-
-  resetTripSearch();
-  identityId++;
-  loadId++;
-  Object.assign(state, {user:null, trip:null, trips:[], tasks:[], members:[],places:[],placesEnabled:false,itineraryEnabled:false,itinerary:null,mapsEnabled:false,reservations:[],reservation:null,attachments:[],resources:{},completion:{done:0,total:0,percent:0}});
-  intents.clear();
-  invitations.reset();
-  members.reset();
-  permissions.invalidate();
-
-  state.memberRolesEnabled=false;
-  state.adminTransferEnabled=false;
-  state.memberExitEnabled=false;
-
-  state.historyEnabled=false;
-  state.changeAlerts=false;
-  state.tripExportEnabled=false;
-  reminders.reset();
-  state.invitationManagementEnabled=false;
-  placeList.reset(); state.placeVotesEnabled=false;
-  tripView.reset();
-}
 
 function expired(error) {
   if (error.code !== 'AUTH_EXPIRED') return false;
@@ -307,22 +273,7 @@ function historyAccessLost() {
   discardTripView();
 }
 function discardTripView() {
-  const trip=state.trip?.id;
-  historyUI.discard();
-  attachments.reset(trip);
-  closeMap();
-  placeList.reset();
-  if(dialog.open)dialog.close();
-  document.querySelector('#dialog-content').replaceChildren();
-  members.reset();
-  invitations.reset();
-  loadId++;permissions.invalidate();
-  Object.assign(state,{trip:null,trips:state.trips.filter(row=>row.id!==trip),tasks:[],members:[],reservations:[],reservation:null,attachments:[],places:[],itinerary:null,resources:{},completion:{done:0,total:0,percent:0}});
-  intents.clear();
-  for(const key of pendingPlaceWrites.keys())if(key.startsWith(`place:${trip}:`))pendingPlaceWrites.delete(key);
-  placeWrites.persist();
-  itineraryUI.discard(trip);
-
+  discardTrip();
   renderShell();content.removeAttribute('aria-busy');
   content.innerHTML=empty('이 여행을 열 수 없어요.','현재 동행 권한을 확인할 수 없어요.','<a class="secondary" href="#trips">내 여행으로</a>');
   content.focus({preventScroll:true});
@@ -413,7 +364,14 @@ async function latest(form) {
     const details = conflictDetails(data, item);
     box.innerHTML = `<h3>최신 저장 내용 · 버전 ${item.version}</h3><p>${esc(item.title || item.name)}<br>${details}</p><p>입력 칸은 바꾸지 않았어요. 최신 내용을 참고해 직접 수정한 뒤 저장하세요. 삭제를 원하면 최신 내용을 확인하고 삭제를 다시 선택하세요.</p>${button('adopt-version','이 버전 기준으로 내 입력 저장 준비','secondary')}`;
     form.querySelector('.form-error').textContent = '';
-  } catch (error) { if (identity === identityId && form.isConnected) formError(form, error); }
+  } catch (error) {
+    if (identity !== identityId || !form.isConnected) return;
+    if (form.id === 'trip-form' && [403, 404].includes(error.status) &&
+        form.dataset.tripId === state.trip?.id && currentRoute().tripId === state.trip?.id) {
+      return historyAccessLost();
+    }
+    formError(form, error);
+  }
   finally { if (form.isConnected) setBusy(form, false); }
 }
 
@@ -436,7 +394,7 @@ const permissions = globalThis.createYeomoaPermissions({
   historyUI, applyUnread, setReminders, attachments, canWrite,
   renderShell: () => renderShell(), renderTrip: () => renderTrip(),
   reservations, renderPlaces: () => renderPlaces(), itineraryUI, members, invitations,
-  syncRoleForm, toast, historyAccessLost: () => historyAccessLost(),
+  syncRoleForm, toast, historyAccessLost, clearOfflineData,
 });
 
 const tripScreens = globalThis.createYeomoaTripScreens({
@@ -447,8 +405,19 @@ const tripScreens = globalThis.createYeomoaTripScreens({
   localToday, isCalendarDay, activeTripDay: YeomoaPresentation.activeTripDay, empty,
 });
 
+const advanceView = () => ++loadId;
+const {clearIdentity, discardTrip} = globalThis.createYeomoaSessionCleanup({
+  state, clearTripData, clearOfflineData, advanceIdentity: () => ++identityId, advanceView,
+  permissions, homeUI, historyUI, closeMap, attachments, placeWrites, itineraryUI,
+  resetTripSearch, intents, invitations, members, reminders, placeList, tripView,
+  clearDialog() {
+    if (dialog.open) dialog.close();
+    document.querySelector('#dialog-content').replaceChildren();
+  },
+});
+
 const navigation = YeomoaNavigation.create({
-  state, content, dialog, nextView: () => ++loadId, getView: () => loadId, getIdentity: () => identityId,
+  state, content, dialog, nextView: advanceView, getView, getIdentity, clearTripData, clearOfflineData,
   beforeLoad() { homeUI.reset(); historyUI.discard(); closeMap(); attachments.stopUpload(); },
   resetPlaces: trip => placeList.reset(trip),
   renderShell: () => renderShell(), renderAuth: () => renderAuth(), renderTrips: () => renderTrips(),

@@ -597,7 +597,7 @@ async function attachmentRoleFixture() {
     fetch:async(path,{method})=>{
       if(method==='DELETE'){ctx.deletes++;return {ok:false,status:403,json:async()=>denied};}
       if(path==='/api/trips/t' && ctx.offline)throw new Error('offline');
-      return {ok:true,json:async()=>path==='/api/trips/t'?{trip:{role:ctx.role}}:{attachments:[]}};
+      return {ok:true,json:async()=>path==='/api/trips/t'?{trip:{id:'t',role:ctx.role}}:{attachments:[]}};
     }});
   return {ctx,submit,dialog,list,...ui,
     queuedKeys:()=>JSON.parse(saved.get('yeomoa-upload:u:t:r')||'[]').map(entry=>entry.key)

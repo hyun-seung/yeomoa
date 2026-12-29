@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 
-function fixture(response = async () => ({trip: {role: 'editor', unreadCount: 4}, reminders: {enabled: true}})) {
+function fixture(response = async () => ({trip: {id: 'trip', role: 'editor', unreadCount: 4}, reminders: {enabled: true}})) {
   const state = {user: {id: 'me'}, trip: {id: 'trip', role: 'editor'}, historyEnabled: true,
     changeAlerts: true, placesEnabled: true, itinerary: {}, trips: [{id: 'trip'}, {id: 'other'}],
     members: [{id: 'me', role: 'editor', version: 3}, {id: 'other', role: 'editor', version: 5}]};
@@ -31,7 +31,7 @@ function fixture(response = async () => ({trip: {role: 'editor', unreadCount: 4}
     reservations: {render: () => observed.renders.push('bookings')}, renderPlaces: () => observed.renders.push('map'),
     itineraryUI: {renderSchedule: () => observed.renders.push('schedule')}, members, invitations,
     syncRoleForm: form => observed.synced.push(form), toast: message => observed.notices.push(message),
-    historyAccessLost: () => observed.lost++});
+    historyAccessLost: () => observed.lost++, clearOfflineData: () => { observed.cleared = true; }});
   return {ui, state, observed, document, navigator, dialog, badges, historyUI, members, invitations, error, forms};
 }
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return {promise, resolve, reject}; };
@@ -103,16 +103,16 @@ test('더 늦게 시작한 권한 요청만 적용하고 명시적 초기화도 
   const first = deferred(), second = deferred(); let attempt = 0;
   const f = fixture(() => (++attempt === 1 ? first : second).promise);
   const old = f.ui.refreshTripPermissions(), latest = f.ui.refreshTripPermissions();
-  second.resolve({trip: {role: 'admin', unreadCount: 7}, reminders: 'latest'});
+  second.resolve({trip: {id: 'trip', role: 'admin', unreadCount: 7}, reminders: 'latest'});
   await latest;
-  first.resolve({trip: {role: 'viewer', unreadCount: 1}, reminders: 'old'});
+  first.resolve({trip: {id: 'trip', role: 'viewer', unreadCount: 1}, reminders: 'old'});
   await old;
   assert.equal(f.state.trip.role, 'admin');
   assert.deepEqual(f.observed.reminders, ['latest']);
   const pending = deferred(), cleared = fixture(() => pending.promise);
   const request = cleared.ui.refreshTripPermissions();
   cleared.ui.invalidate();
-  pending.resolve({trip: {role: 'viewer', unreadCount: 9}, reminders: 'old'});
+  pending.resolve({trip: {id: 'trip', role: 'viewer', unreadCount: 9}, reminders: 'old'});
   await request;
   assert.equal(cleared.state.trip.role, 'editor');
   assert.equal(cleared.observed.reminders.length, 0);
@@ -120,15 +120,13 @@ test('더 늦게 시작한 권한 요청만 적용하고 명시적 초기화도 
 
 test('계정·화면·여행이 달라진 뒤 성공과 오류는 현재 권한과 접근을 바꾸지 않는다', async () => {
   for (const boundary of ['identity', 'view', 'trip', 'route']) for (const failure of [false, true]) {
-    // Route-only rejection is guarded by the navigation view counter in the real app.
-    if (boundary === 'route' && failure) continue;
     const pending = deferred(), f = fixture(() => pending.promise);
     const request = f.ui.refreshTripPermissions();
     if (boundary === 'trip') f.state.trip = {id: 'new', role: 'editor'};
     else if (boundary === 'route') f.observed.route.tripId = 'new';
     else f.observed[boundary]++;
     if (failure) pending.reject(Object.assign(new Error('old'), {status: 403}));
-    else pending.resolve({trip: {role: 'viewer', unreadCount: 9}, reminders: 'old'});
+    else pending.resolve({trip: {id: 'trip', role: 'viewer', unreadCount: 9}, reminders: 'old'});
     await request;
     assert.equal(f.state.trip.role, 'editor');
     assert.equal(f.observed.lost, 0);
@@ -141,11 +139,24 @@ test('새 이력 건수는 이전 건수만 대체하고 현재 접근·권한�
   const pending = deferred(), f = fixture(() => pending.promise);
   const request = f.ui.refreshTripPermissions();
   f.historyUI.revision++;
-  pending.resolve({trip: {role: 'viewer', unreadCount: 1}, reminders: 'new'});
+  pending.resolve({trip: {id: 'trip', role: 'viewer', unreadCount: 1}, reminders: 'new'});
   await request;
   assert.equal(f.observed.unread.length, 0);
   assert.equal(f.state.trip.role, 'viewer');
   assert.deepEqual(f.observed.reminders, ['new']);
+});
+
+test('형식이 잘못되거나 다른 여행의 권한 응답은 현재 역할과 보관함을 바꾸지 않는다', async () => {
+  for (const trip of [null, {id:'other', role:'admin'}, {id:'trip', role:'unknown'}]) {
+    const f = fixture(async () => ({trip}));
+    f.state.trip.role = 'viewer';
+    await f.ui.refreshTripPermissions();
+    assert.equal(f.state.trip.role, 'viewer');
+    assert.equal(f.observed.lost, 0);
+    assert.equal(f.observed.cleared, undefined);
+    assert.deepEqual(f.observed.unread, []);
+    assert.deepEqual(f.observed.reminders, [null]);
+  }
 });
 
 test('여행 접근 거절·세션 만료·일시 오류는 기존 분기로 처리한다', async () => {
@@ -158,6 +169,7 @@ test('여행 접근 거절·세션 만료·일시 오류는 기존 분기로 처
     f.state.historyEnabled = history;
     await f.ui.refreshTripPermissions();
     assert.equal(f.observed.lost, lost);
+    assert.equal(!!f.observed.cleared, !history && error.status === 403);
     assert.equal(f.observed.reminders.length, reminderCount);
     if (reminderCount) assert.equal(f.observed.reminders[0], null);
   }
@@ -192,7 +204,7 @@ test('여행 권한 확인과 목록 변경 건수 갱신은 같은 응답 순�
   const older = f.ui.refreshAlerts();
   f.state.trip = currentTrip; f.observed.route = {tripId: 'trip', screen: 'prep'};
   const newer = f.ui.refreshAlerts();
-  trip.resolve({trip: {role: 'viewer', unreadCount: 2}});
+  trip.resolve({trip: {id: 'trip', role: 'viewer', unreadCount: 2}});
   await newer;
   list.resolve({trips: [{id: 'trip', unreadCount: 99}]});
   await older;

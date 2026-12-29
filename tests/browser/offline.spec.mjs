@@ -113,6 +113,44 @@ test('기기 저장, 실패 시 사본 보존, 실제 오프라인 닫기·재�
   expect(errors).toEqual([]);
 });
 
+async function checkAccessRefresh(page, tripId) {
+  await page.goto('/#trip/' + tripId + '/prep');
+  await expect(page.locator('#content')).not.toHaveAttribute('aria-busy', 'true');
+  await expect(page.locator('#content')).toContainText('충전기 챙기기');
+  const saved = await rawVault(page);
+  expect(saved.envelope).toBeDefined();
+  const url = '**/api/trips/' + tripId;
+  const denied = {status: 404, json: {error: {code: 'NOT_FOUND'}}};
+  for (const suffix of ['', '/members']) {
+    const blocked = Promise.withResolvers();
+    await page.route(url + suffix, route => blocked.resolve(route), {times: 1});
+    const earlier = page.evaluate(path => path ? loadResource('members') : refreshTripPermissions(), suffix);
+    const route = await blocked.promise;
+    try {
+      await page.evaluate(() => refreshTripPermissions());
+    } finally {
+      await route.fulfill(denied);
+      await earlier;
+    }
+    expect(await rawVault(page)).toEqual(saved);
+    await expect(page.locator('#content')).toContainText('충전기 챙기기');
+    if (suffix) {
+      const retry = '[data-action="retry-resource"][data-resource="members"]';
+      const loaded = page.waitForResponse(response => response.url().endsWith('/api/trips/' + tripId + suffix) && response.ok());
+      await page.locator('#content').locator(retry).click();
+      await loaded;
+      await expect(page.locator(retry)).toHaveCount(0);
+      await expect(page.locator('#content')).not.toContainText('동행 불러오는 중이에요.');
+      expect(await rawVault(page)).toEqual(saved);
+    }
+  }
+
+  await page.route(url, route => route.fulfill(denied), {times: 1});
+  await page.evaluate(() => refreshTripPermissions());
+  await expect(page.locator('#content')).toContainText('이 여행을 열 수 없어요');
+  await expect.poll(() => rawVault(page)).toEqual({generation: saved.generation + 1});
+}
+
 test('새 계정·알려진 접근 상실·다른 탭의 삭제가 저장본과 늦은 저장을 차단',async ({context,page,baseURL},info) => {
   const data=await seed(context,baseURL,info);
   await page.goto('/offline.html');
@@ -135,6 +173,9 @@ test('새 계정·알려진 접근 상실·다른 탭의 삭제가 저장본과 
   await page.locator('[data-offline="open"]').click();
   await expect(page.locator('#offline-status')).toContainText('접근할 수 없는 여행');
   expect((await rawVault(page)).envelope).toBeUndefined();
+  await unlock(page);await select(page,data.trip.id);await save(page);
+  await checkAccessRefresh(other, data.trip.id);
+  await expect(page.locator('#offline-unlock')).toBeVisible();
   await unlock(page);await select(page,data.trip.id);await save(page);
   // A different authenticated identity is detected before a saved name is shown.
   await context.request.post('/api/logout',{headers:data.headers,data:{}});

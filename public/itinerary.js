@@ -221,10 +221,7 @@ globalThis.createYeomoaItinerary = function({
     set day(value) { selectedDay = value; },
     get mode() { return routeMode; },
     restore: writes.restore,
-    discard(trip) {
-      pendingItineraryWrites.delete(trip);
-      writes.persist();
-    },
+    discard: writes.discardTrip,
     reset() {
       writes.clear();
       selectedDay = '';

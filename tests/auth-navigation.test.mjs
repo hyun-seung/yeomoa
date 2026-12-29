@@ -8,11 +8,12 @@ function navigationFixture(api, user = {id: 'owner'}) {
   const state = {user}, calls = [], clock = {view: 0, identity: 0};
   const content = {innerHTML: '', setAttribute() {}, removeAttribute() {}, focus() { calls.push('focus'); }};
   const context = {location: {hash: '#trip/first/home'}, window: {scrollTo() {}}, history: {replaceState() {}}};
-  runInNewContext(read('presentation.js') + '\n' + read('navigation.js'), context);
+  runInNewContext(read('presentation.js') + '\n' + read('session.js') + '\n' + read('navigation.js'), context);
+  const {clearTripData} = context.createYeomoaSession({state});
   const navigation = context.YeomoaNavigation.create({
     state, content, dialog: {open: false}, nextView: () => ++clock.view,
     getView: () => clock.view, getIdentity: () => clock.identity,
-    beforeLoad: () => calls.push('reset'), resetPlaces: () => {},
+    beforeLoad: () => calls.push('reset'), clearTripData, clearOfflineData: () => calls.push('offline'), resetPlaces: () => {},
     renderShell: () => {}, renderAuth: () => calls.push('auth'), renderTrips: () => calls.push('trips'),
     renderInvite: () => calls.push('invite'), api, setReminders: () => {},
     loadTripScreen: async () => calls.push('screen'), tripHref: screen => '#trip/current/' + screen,
@@ -49,6 +50,17 @@ test('이전 화면의 성공·실패 응답이 새 여행이나 계정의 화�
     assert.equal(fixture.state.trip.id, 'second');
     assert.equal(fixture.calls.filter(value => value === 'screen').length, 1);
     assert.equal(fixture.calls.includes('expired'), false);
+    assert.equal(fixture.calls.includes('offline'), false);
+  }
+});
+
+test('여행을 처음 여는 도중에는 현재 주소의 접근 거절만 보관함을 비운다', async () => {
+  for (const status of [403, 404, 503]) for (const moved of [true, false]) {
+    const f = navigationFixture(async () => { throw Object.assign(new Error('denied'), {status}); });
+    const request = f.navigation.loadView();
+    if (moved) f.context.location.hash = '#trip/second/home';
+    await request;
+    assert.equal(f.calls.filter(name => name === 'offline').length, !moved && status !== 503 ? 1 : 0);
   }
 });
 

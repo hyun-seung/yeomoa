@@ -15,7 +15,7 @@ globalThis.YeomoaNavigation = (() => {
   }
 
   function create({
-    state, content, dialog, nextView, getView, getIdentity, beforeLoad, resetPlaces,
+    state, content, dialog, nextView, getView, getIdentity, beforeLoad, clearTripData, clearOfflineData, resetPlaces,
     renderShell, renderAuth, renderTrips, renderInvite, api, setReminders,
     loadTripScreen, tripHref, openNew, refreshTripPermissions, expired, empty, button,
   }) {
@@ -23,7 +23,7 @@ globalThis.YeomoaNavigation = (() => {
       beforeLoad();
 
       const id=nextView(), identity=getIdentity(), route=currentRoute();
-      Object.assign(state,{trip:null,tasks:[],members:[],reservations:[],reservation:null,attachments:[],places:[],itinerary:null,resources:{},completion:{done:0,total:0,percent:0}});
+      clearTripData();
       resetPlaces(route.tripId);
       renderShell();content.removeAttribute('aria-busy');
       if(!state.user){renderAuth();return;}
@@ -45,7 +45,10 @@ globalThis.YeomoaNavigation = (() => {
           await openNew(route);
         }
       } catch(error) {
-        if(!current())return;
+        if (!current() || currentRoute().tripId !== route.tripId) return;
+        if (route.tripId && !state.trip && [403, 404].includes(error.status)) {
+          void clearOfflineData();
+        }
         if (route.reservationId && state.trip && [403,404].includes(error.status)) {
           setReminders(null);
           await refreshTripPermissions();

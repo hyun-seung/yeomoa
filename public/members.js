@@ -15,11 +15,13 @@ globalThis.createYeomoaMembers = function({
 
   async function open(target) {
     const identity=getIdentity(),view=getView(),trip=state.trip.id;
+    const current = () => identity === getIdentity() && view === getView() &&
+      state.trip?.id === trip && currentRoute().tripId === trip;
     const returnFocus=dialog.open?getOpener():target;
     target.disabled=true;
     try {
       const data=await api(`/api/trips/${trip}/members`);
-      if(identity===getIdentity() && view===getView() && state.trip?.id===trip) {
+      if (current()) {
         const me=data.members.find(row=>row.id===state.user.id);
         if(me)applyTripRole(me.role);
         state.members=data.members;
@@ -29,7 +31,7 @@ globalThis.createYeomoaMembers = function({
       }
     }
     catch(error){
-      if(identity!==getIdentity() || view!==getView() || expired(error))return;
+      if (!current() || expired(error)) return;
       if(error.status===404 || error.status===403)historyAccessLost();
       else toast(error.message);
     }
@@ -315,6 +317,7 @@ globalThis.createYeomoaMembers = function({
       status.textContent=message || '현재 권한이에요. 변경할 동행과 권한을 선택해 주세요.';
     } catch(error) {
       if(!currentMemberDialog(context) || sequence!==context.sequence || expired(error))return;
+      if (error.status === 403 || error.status === 404) return historyAccessLost();
       context.root.querySelector('.member-role-list').replaceChildren();
       status.textContent=error.message+' 권한 새로고침으로 다시 확인해 주세요.';
     } finally {
