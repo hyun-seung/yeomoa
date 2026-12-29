@@ -34,6 +34,7 @@ final class StaticAssets {
             case "/auth.js" -> "static/auth.js";
             case "/place-view.js" -> "static/place-view.js";
             case "/trip-view.js" -> "static/trip-view.js";
+            case "/permissions.js" -> "static/permissions.js";
             case "/app-shell.js" -> "static/app-shell.js";
             case "/trip-screens.js" -> "static/trip-screens.js";
             case "/trip-list.js" -> "static/trip-list.js";

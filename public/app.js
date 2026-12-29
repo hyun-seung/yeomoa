@@ -14,8 +14,6 @@ const intents = new Map();
 const placeWrites = globalThis.createYeomoaPendingWrites(state, 'places');
 const pendingPlaceWrites = placeWrites.entries;
 
-let permissionSequence=0;
-
 const {api, applySession, clearOfflineData, tripCollections} = globalThis.createYeomoaSession({
   state, getIdentity: () => identityId, getView: () => loadId, currentRoute,
   historyAccessLost: () => historyAccessLost(),
@@ -64,7 +62,7 @@ function clearIdentity(purge=true) {
   intents.clear();
   invitations.reset();
   members.reset();
-  permissionSequence++;
+  permissions.invalidate();
 
   state.memberRolesEnabled=false;
   state.adminTransferEnabled=false;
@@ -139,26 +137,7 @@ const {setReminders, renderReminders, reminderSettings, deadlineSettings} = remi
 function applyUnread(count, announce=false) { shellUI.applyUnread(count, announce); }
 function tripBadge(count) { return shellUI.tripBadge(count); }
 
-async function refreshAlerts() {
-  if (!state.user || !state.changeAlerts || document.hidden || !navigator.onLine || dialog.open) return;
-  if (state.trip) return refreshTripPermissions();
-  if (currentRoute().screen!=='trips') return;
-  const identity=identityId, view=loadId, sequence=++permissionSequence;
-  try {
-    const {trips}=await api('/api/trips');
-    if (identity!==identityId || view!==loadId || sequence!==permissionSequence || dialog.open) return;
-    const counts=new Map(trips.map(row=>[row.id,row.unreadCount]));
-    for (const trip of state.trips) trip.unreadCount=counts.get(trip.id) || 0;
-    for (const badge of content.querySelectorAll('[data-trip-unread]')) {
-      const count=counts.get(badge.dataset.tripUnread) || 0;
-      badge.innerHTML=tripBadge(count);
-      badge.hidden=!count;
-    }
-  } catch (error) {
-    if (identity===identityId && view===loadId && sequence===permissionSequence) expired(error);
-  }
-}
-
+function refreshAlerts() { return permissions.refreshAlerts(); }
 function renderAuth() { auth.render(); }
 
 function tripTools(schedule = false) {
@@ -337,7 +316,7 @@ function discardTripView() {
   document.querySelector('#dialog-content').replaceChildren();
   members.reset();
   invitations.reset();
-  loadId++;permissionSequence++;
+  loadId++;permissions.invalidate();
   Object.assign(state,{trip:null,trips:state.trips.filter(row=>row.id!==trip),tasks:[],members:[],reservations:[],reservation:null,attachments:[],places:[],itinerary:null,resources:{},completion:{done:0,total:0,percent:0}});
   intents.clear();
   for(const key of pendingPlaceWrites.keys())if(key.startsWith(`place:${trip}:`))pendingPlaceWrites.delete(key);
@@ -349,59 +328,10 @@ function discardTripView() {
   content.focus({preventScroll:true});
 }
 
-function handlePermissionDenial(path,code) {
-  if (code!=='READ_ONLY' && code!=='ADMIN_ONLY') return;
-  const tripId=state.trip?.id;
-  if (!tripId || currentRoute().tripId!==tripId) return;
-  // A refused write is authoritative even if the follow-up read fails.
-  if (code==='READ_ONLY' && (path===`/api/trips/${tripId}` || path.startsWith(`/api/trips/${tripId}/`))) applyTripRole('viewer');
-  void refreshTripPermissions();
-}
+function handlePermissionDenial(path, code) { permissions.handlePermissionDenial(path, code); }
+function applyTripRole(role) { permissions.applyTripRole(role); }
+function refreshTripPermissions() { return permissions.refreshTripPermissions(); }
 
-function applyTripRole(role) {
-  if(state.trip.role===role)return;
-  state.trip={...state.trip,role};
-  if (role === 'viewer') attachments.pauseWrites();
-  state.members=state.members.map(member=>{
-    const current={...member,...(member.id===state.user?.id?{role}:{})};
-    if(role!=='admin')delete current.version;
-    return current;
-  });
-  renderShell();
-  const route=currentRoute();
-  if(['home','prep'].includes(route.screen))renderTrip();
-  else if (route.screen === 'bookings') reservations.render();
-
-  else if(route.screen==='map' && state.placesEnabled)renderPlaces();
-  else if(route.screen==='schedule' && state.itinerary)itineraryUI.renderSchedule();
-  if(dialog.open) {
-    if (members.active || invitations.active || historyUI.active || dialog.querySelector('.quick-menu')) {historyUI.discard();dialog.close();toast('현재 권한을 새로 확인했어요.');}
-    else {
-      dialog.querySelectorAll('form').forEach(syncRoleForm);
-      const error=dialog.querySelector('.form-error');
-      if(error)error.textContent=canWrite()?'편집 권한을 확인했어요. 입력을 확인하고 저장해 주세요.':'열람 권한으로 변경되었어요. 입력은 유지했지만 저장할 수 없어요.';
-    }
-  }
-}
-
-async function refreshTripPermissions() {
-  // A newer history count supersedes this count, never the trip access decision.
-  const revision=historyUI.revision;
-  const tripId=state.trip?.id,identity=identityId,view=loadId,sequence=++permissionSequence;
-  if(!tripId)return;
-  try {
-    const data=await api(`/api/trips/${tripId}`);
-    if(identity!==identityId || view!==loadId || sequence!==permissionSequence || state.trip?.id!==tripId || currentRoute().tripId!==tripId)return;
-    if (revision===historyUI.revision) applyUnread(data.trip.unreadCount,true);
-    applyTripRole(data.trip.role);
-    setReminders(data.reminders);
-  } catch(error) {
-    if(identity===identityId && view===loadId && sequence===permissionSequence && state.trip?.id===tripId) {
-      if(state.historyEnabled && (error.status===403 || error.status===404))historyAccessLost();
-      else if (!expired(error)) setReminders(null);
-    }
-  }
-}
 window.addEventListener('offline',renderReminders);
 window.addEventListener('online',refreshAlerts);
 window.addEventListener('focus',async ()=>{
@@ -499,6 +429,14 @@ const placeView = globalThis.createYeomoaPlaceView({
 
 const shellUI = globalThis.createYeomoaAppShell({
   state, dialog, icon, esc, currentRoute, travel, homeUI, setReminders, refreshAlerts,
+});
+
+const permissions = globalThis.createYeomoaPermissions({
+  state, content, dialog, currentRoute, getIdentity, getView, api, expired, tripBadge,
+  historyUI, applyUnread, setReminders, attachments, canWrite,
+  renderShell: () => renderShell(), renderTrip: () => renderTrip(),
+  reservations, renderPlaces: () => renderPlaces(), itineraryUI, members, invitations,
+  syncRoleForm, toast, historyAccessLost: () => historyAccessLost(),
 });
 
 const tripScreens = globalThis.createYeomoaTripScreens({

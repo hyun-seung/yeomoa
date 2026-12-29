@@ -13,7 +13,7 @@ import {createApp} from '../server/index.mjs';
 import {digest} from '../server/security.mjs';
 
 const presentation = await readFile(new URL('../public/presentation.js', import.meta.url), 'utf8');
-const scripts = ['reminders.js', 'preparation.js', 'pending.js', 'itinerary.js', 'places.js', 'home.js', 'travel.js', 'dialogs.js', 'history.js', 'invitations.js', 'members.js', 'attachments.js', 'reservations.js', 'session.js', 'auth.js', 'navigation.js', 'account.js', 'trip-list.js', 'trip-screens.js', 'app-shell.js', 'place-view.js', 'trip-view.js', 'app.js'];
+const scripts = ['reminders.js', 'preparation.js', 'pending.js', 'itinerary.js', 'places.js', 'home.js', 'travel.js', 'dialogs.js', 'history.js', 'invitations.js', 'members.js', 'attachments.js', 'reservations.js', 'session.js', 'auth.js', 'navigation.js', 'account.js', 'trip-list.js', 'trip-screens.js', 'app-shell.js', 'place-view.js', 'trip-view.js', 'permissions.js', 'app.js'];
 const sources = await Promise.all(scripts.map(name => readFile(new URL('../public/'+name, import.meta.url), 'utf8')));
 const client = [presentation, ...sources].join('\n');
 

@@ -26,6 +26,7 @@ const staticFiles = new Map([
   ['/auth.js', ['public/auth.js', 'text/javascript; charset=utf-8']],
   ['/place-view.js', ['public/place-view.js', 'text/javascript; charset=utf-8']],
   ['/trip-view.js', ['public/trip-view.js', 'text/javascript; charset=utf-8']],
+  ['/permissions.js', ['public/permissions.js', 'text/javascript; charset=utf-8']],
   ['/app-shell.js', ['public/app-shell.js', 'text/javascript; charset=utf-8']],
   ['/trip-screens.js', ['public/trip-screens.js', 'text/javascript; charset=utf-8']],
   ['/trip-list.js', ['public/trip-list.js', 'text/javascript; charset=utf-8']],
