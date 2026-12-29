@@ -24,6 +24,7 @@ const staticFiles = new Map([
   ['/reservations.js', ['public/reservations.js', 'text/javascript; charset=utf-8']],
   ['/places.js', ['public/places.js', 'text/javascript; charset=utf-8']],
   ['/auth.js', ['public/auth.js', 'text/javascript; charset=utf-8']],
+  ['/trip-screens.js', ['public/trip-screens.js', 'text/javascript; charset=utf-8']],
   ['/trip-list.js', ['public/trip-list.js', 'text/javascript; charset=utf-8']],
   ['/account.js', ['public/account.js', 'text/javascript; charset=utf-8']],
   ['/navigation.js', ['public/navigation.js', 'text/javascript; charset=utf-8']],
